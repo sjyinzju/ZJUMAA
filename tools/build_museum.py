@@ -1,0 +1,458 @@
+"""Rebuild the museum in Blender via run_blender_mcp.py after museum_surfaces.py.
+
+Model coordinates below are metres in the web viewer (east, height, south).
+Dimensions follow the GTA L1 graphical scale and the south entrance photographs.
+"""
+from collections import defaultdict
+from math import cos, sin, pi, sqrt
+from pathlib import Path
+import random
+
+import bpy
+from mathutils import Vector
+
+ROOT = Path(__file__).resolve().parents[1]
+SURFACES = ROOT / ".cache/architecture"
+RAND = random.Random(2109)
+
+
+def linear(c):
+    s = c / 255
+    return ((s + .055)/1.055)**2.4 if s > .04045 else s/12.92
+
+
+class Museum:
+    def __init__(self, scene):
+        self.scene = scene
+        self.materials = {}
+        self.faces = defaultdict(list)
+        self.section = "South entrance"
+
+    def mat(self, key, rgb, rough=.72, metal=0, alpha=1, tex=None, cut=False):
+        m=bpy.data.materials.new("Museum | "+key)
+        m.use_nodes=True
+        bs=next(n for n in m.node_tree.nodes if n.type=="BSDF_PRINCIPLED")
+        rgba=(*map(linear,rgb),1)
+        bs.inputs["Base Color"].default_value=rgba
+        bs.inputs["Metallic"].default_value=metal
+        bs.inputs["Roughness"].default_value=rough
+        bs.inputs["Alpha"].default_value=alpha
+        m.diffuse_color=(*rgba[:3],alpha)
+        if tex:
+            node=m.node_tree.nodes.new("ShaderNodeTexImage")
+            node.image=bpy.data.images.load(str(SURFACES/tex))
+            node.image.pack()
+            m.node_tree.links.new(node.outputs["Color"],bs.inputs["Base Color"])
+            if cut:
+                m.node_tree.links.new(node.outputs["Alpha"],bs.inputs["Alpha"])
+                m.surface_render_method='DITHERED'
+                m.alpha_threshold=.52
+        m.use_backface_culling=not (cut or alpha<1)
+        if alpha<1:
+            m.surface_render_method='BLENDED'
+        self.materials[key]=m
+
+    def face(self, mat, pts, uv=None):
+        if uv is None:
+            a,b,c=map(Vector,pts[:3])
+            n=(b-a).cross(c-a)
+            if abs(n.y)>max(abs(n.x),abs(n.z)):
+                uv=[(x/4,z/4) for x,y,z in pts]
+                if mat=="Interior stone":
+                    uv=[((x+16)/64,(z+62)/64) for x,y,z in pts]
+            else:
+                width,height=(12,8) if mat in {"Warm gallery stone","Hall masonry"} else (9,4)
+                uv=[((z if abs(n.x)>abs(n.z) else x)/width,y/height) for x,y,z in pts]
+        self.faces[self.section,mat].append((pts,uv))
+
+    def box(self,mat,x0,x1,y0,y1,z0,z1):
+        p=[(x0,y0,z0),(x1,y0,z0),(x1,y1,z0),(x0,y1,z0),
+           (x0,y0,z1),(x1,y0,z1),(x1,y1,z1),(x0,y1,z1)]
+        for inds in [(3,2,1,0),(4,5,6,7),(0,1,5,4),(7,6,2,3),
+                     (4,7,3,0),(1,2,6,5)]:
+            self.face(mat,[p[i] for i in inds])
+
+    def rod(self,mat,start,end,r,tr=None,sides=7):
+        a=Vector(start)
+        b=Vector(end)
+        axis=(b-a).normalized()
+        u=axis.cross(Vector((1,0,0)) if abs(axis.x)<.9 else Vector((0,0,1))).normalized()
+        v=axis.cross(u)
+        circles=[]
+        for center,rad in [(a,r),(b,r if tr is None else tr)]:
+            circles.append([center+rad*(u*cos(i*2*pi/sides)+v*sin(i*2*pi/sides)) for i in range(sides)])
+        for i in range(sides):
+            j=(i+1)%sides
+            self.face(mat,[circles[0][i],circles[0][j],circles[1][j],circles[1][i]])
+
+    def finalize(self):
+        for (section,mat),items in self.faces.items():
+            verts=[]
+            polys=[]
+            coords=[]
+            for points,uv in items:
+                polys.append(tuple(range(len(verts),len(verts)+len(points))))
+                verts.extend((x,-z,y) for x,y,z in points)
+                coords.extend(uv)
+            mesh=bpy.data.meshes.new(section+" · "+mat)
+            mesh.from_pydata(verts,[],polys)
+            mesh.update()
+            channel=mesh.uv_layers.new()
+            channel.data.foreach_set("uv",[v for pair in coords for v in pair])
+            mesh.materials.append(self.materials[mat])
+            obj=bpy.data.objects.new(mesh.name,mesh)
+            self.scene.collection.objects.link(obj)
+
+    def letters(self,label,x,y,z,size,mat,depth=.018,scale_x=1):
+        curve=bpy.data.curves.new(label,"FONT")
+        curve.body=label
+        curve.size=size
+        curve.align_x="CENTER"
+        curve.extrude=depth
+        curve.bevel_depth=.005
+        curve.bevel_resolution=1
+        curve.resolution_u=5
+        obj=bpy.data.objects.new(label,curve)
+        self.scene.collection.objects.link(obj)
+        obj.location=(x,-z,y)
+        obj.rotation_euler.x=pi/2
+        obj.scale.x=scale_x
+        curve.materials.append(self.materials[mat])
+        return obj
+
+
+def palette(m):
+    for args in [
+        ("Precast masonry",(190,184,169),.86,0,1,"masonry.jpg"),
+        ("Warm gallery stone",(170,165,158),.82,0,1,"sunlit-wall.jpg"),
+        ("Hall masonry",(154,150,143),.82,0,1,"inner-wall.jpg"),
+        ("Interior stone",(130,127,119),.36,.07,1,"floor.jpg"),
+        ("Granite paving",(180,181,174),.79,0,1,"paving.jpg"),
+        ("Maple leaves",(94,106,63),.92,0,1,"foliage.png",True),
+        ("Pine needles",(82,99,53),.91,0,1,"needles.png",True),
+        ("Portal lettering",(64,68,65),.8,0,1,"portal.png",True),
+        ("Frit glass",(137,184,184),.21,.16,.12),
+        ("Reflected courtyard",(135,153,160),.22,.08,1,"glazing.png",True),
+        ("Glazing edge",(76,98,94),.34,.38),
+        ("Bronze aluminium",(66,68,62),.37,.47),
+        ("Shadow metal",(44,48,46),.53,.28),
+        ("Brushed alloy",(145,150,146),.32,.52),
+        ("Canopy",(160,164,160),.56,.30),
+        ("Soffit",(105,103,96),.65,.15),
+        ("Pale ceiling",(137,131,117),.84),
+        ("Oiled oak",(103,80,52),.65),
+        ("Limestone trim",(211,205,190),.74),
+        ("Oxide red",(137,61,46),.73),
+        ("Silver tile",(211,211,202),.61,.17),
+        ("Pool granite",(84,87,79),.43,.14),
+        ("Pool glaze",(49,65,62),.23,.10,.89),
+        ("Garden soil",(71,74,51),.94),
+        ("Bark",(98,87,68),.9),
+        ("Branches",(84,76,57),.9),
+        ("Lamp",(249,235,197),.45),
+    ]:
+        m.mat(*args)
+    bs=next(n for n in m.materials["Lamp"].node_tree.nodes if n.type=="BSDF_PRINCIPLED")
+    bs.inputs["Emission Color"].default_value=(1,.83,.54,1)
+    bs.inputs["Emission Strength"].default_value=.45
+
+
+def exterior(m):
+    b=m.box
+    # South-west reflecting basin is separated from the walk by a granite lip.
+    b("Granite paving",-72,85,-.39,-.025,14,64)
+    b("Granite paving",-7,85,-.39,-.025,-2,14)
+    b("Granite paving",-72,-30,-.39,-.025,-2,14)
+    b("Pool granite",-30,-7,-10.04,-10.0,-2,14)
+    b("Pool granite",-30,-29.82,-.39,.015,-2,14)
+    b("Pool granite",-7.18,-7,-.39,.015,-2,14)
+    b("Pool granite",-30,-7,-.39,.015,13.83,14)
+    # The viewer applies the cached opening view reflection to this surface.
+    m.face("Pool glaze",[(-30,-.075,14),(-7,-.075,14),(-7,-.075,-2),(-30,-.075,-2)])
+    # Basin floor permits the reflection chamber to extend beneath the plaza.
+    # The contact between the main pier and pool is deliberately recessed.
+    b("Granite paving",-31,47,-.3,-.025,-8,-2)
+    b("Precast masonry",-34,-7.5,0,7.85,-26,-2.4)
+    b("Limestone trim",-34.05,-7.45,7.78,7.92,-26.05,-2.32)
+    for row in range(2,30):
+        if row%3: continue
+        mat="Oxide red" if row>14 else "Silver tile"
+        for col in range(8):
+            x=-34+(col*3.93+(row%4)*1.18)%27
+            if x+2.7>-7.62: continue
+            b(mat,x,x+2.67,row*.25,row*.25+.17,-2.4,-2.34)
+    # Gallery and academic bars rise away from the canal.
+    for x0,x1,y1,z0,z1 in [(-35,-12.0,10.6,-46,-35.4),(5,47,11,-56,-35.4),
+                            (-38,47,16.3,-69,-61)]:
+        b("Precast masonry",x0,x1,0,y1,z0,z1)
+        b("Limestone trim",x0,x1,y1,y1+.14,z0,z1)
+        for j in range(int((x1-x0)/3.5)):
+            x=x0+1+j*3.5
+            b("Bronze aluminium",x,x+2.4,y1-3.1,y1-.8,z1,z1+.025)
+            b("Frit glass",x+.09,x+2.31,y1-3.0,y1-.88,z1+.028,z1+.031)
+    # Door portal and folded silver canopy. The two central leaves are open.
+    b("Canopy",-5.65,12.4,3.91,4.18,-1.8,4.85)
+    b("Soffit",-5.61,12.36,3.84,3.91,-1.76,4.82)
+    b("Brushed alloy",-5.65,12.4,4.09,4.14,4.85,4.90)
+    b("Shadow metal",-5.62,12.38,3.86,3.92,4.82,4.865)
+    for i in range(19):
+        x=-4.94+.94*i
+        b("Bronze aluminium",x,x+.014,3.83,3.84,-1.7,4.8)
+    for x in [-3.9,-1.45,1.0,3.45,5.9,8.35,10.8]:
+        b("Lamp",x,x+.50,3.823,3.837,2.42,2.54)
+    for x in [-4.72,4.43]:
+        b("Canopy",x,x+.31,0,3.84,-1,.34)
+        b("Glazing edge",x+.29,x+.31,.04,2.73,.341,.356)
+    b("Canopy",-4.73,4.76,2.75,3.84,-.35,.29)
+    m.face("Portal lettering",[(-3.96,2.8,.296),(4.15,2.8,.296),(4.15,3.49,.296),(-3.96,3.49,.296)],
+           [(0,0),(1,0),(1,1),(0,1)])
+    # Fixed sidelight and open-leaf glazed door frames.
+    for x in [-4.22,-2.94,-1.66,1.66,2.94,4.22]:
+        b("Brushed alloy",x-.035,x+.035,.015,2.77,-.07,.056)
+    b("Brushed alloy",-4.25,4.25,2.65,2.76,-.07,.056)
+    for a,c in [(-4.17,-3),(-2.9,-1.71),(1.71,2.9),(3.0,4.17)]:
+        m.face("Reflected courtyard",[(a,.09,0),(c,.09,0),(c,2.63,0),(a,2.63,0)],
+               [(a/12,0),(c/12,0),(c/12,.8),(a/12,.8)])
+        b("Brushed alloy",a,c,.02,.09,-.045,.04)
+        b("Bronze aluminium",a+.10,a+.13,.86,1.23,.041,.085)
+    for x in [-1.65,1.65]:
+        b("Brushed alloy",x-.035,x+.035,.025,2.64,-1.3,-1.22)
+        for y in [.08,2.58]:
+            b("Brushed alloy",x-.035,x+.035,y,y+.06,-1.29,0)
+        b("Frit glass",x-.008,x+.008,.13,2.57,-1.22,0)
+    # Long glazed south elevation rises behind the low portal. No pane in route.
+    for x in range(-7,49,3):
+        b("Bronze aluminium",x-.052,x+.052,3.85 if -3<x<4 else .015,6.95,-2.01,-1.83)
+        if x<-4 or x>=5:
+            m.face("Reflected courtyard",[(x+.055,.12,-1.91),(x+2.94,.12,-1.91),
+                                (x+2.94,6.86,-1.91),(x+.055,6.86,-1.91)],
+                   [(x/24,0),((x+3)/24,0),((x+3)/24,1),(x/24,1)])
+        for y in [3.69,5.16]:
+            b("Glazing edge",x,x+3,y,y+.048,-1.98,-1.88)
+    for j in range(14):
+        y=4.1+j*.191
+        b("Bronze aluminium",-7.2,47.8,y,y+.055,-1.84,-1.57)
+    for x in range(-7,49,6):
+        b("Brushed alloy",x,x+.055,3.93,6.95,-1.67,-1.57)
+    # Exterior canopy end has a folded return fascia; vertical fins protect the
+    # westmost glass bay and leave the sign legible from the public approach.
+    for k in range(12):
+        x=-7.43+k*.20
+        b("Bronze aluminium",x,x+.048,.1,6.9,-1.88,-1.38)
+    b("Canopy",-7.25,47.85,6.94,7.11,-11.45,-1.53)
+    # Environmental marker along the pool, just beyond the left edge of the entry.
+    b("Pool granite",-17.4,-9.2,-.14,.02,-1.44,-.56)
+    m.letters("ZJUMAA",-13.25,.034,-.67,2.05,"Silver tile",.085,.86)
+    b("Garden soil",-34,-15,-.035,.035,-2.34,-.89)
+    pine(m,-18.8,-1.6,8.2)
+    for x,z,h in [(-29,-1.5,5.9),(38,2,6.6),(50,5,7.2),
+                  (-34.6,4.2,5.8),(-39,8,8.2),(52,13,9.3)]:
+        tree(m,x,z,h)
+
+
+def tree(m,x,z,h):
+    """Open branch structure and irregular overlapping sprays from the actual foliage."""
+    r=RAND
+    lean=r.uniform(-.32,.32)
+    stem=(x+lean, h*.61,z+.1)
+    m.rod("Bark",(x,.01,z),stem,h*.021,h*.011,8)
+    for k in range(16):
+        theta=k*2.399+r.uniform(-.5,.5)
+        height=h*(.31+k*.027)
+        width=h*(.28+.09*sin(k*.25))
+        start=(x+lean*height/(h*.61),height,z+.08)
+        mid=(x+width*cos(theta)*.57,height+h*.08,z+width*sin(theta)*.57)
+        end=(x+width*cos(theta),height+h*.12,z+width*sin(theta))
+        m.rod("Bark",start,mid,h*.009,h*.005,6)
+        m.rod("Branches",mid,end,h*.005,h*.002,5)
+        for j in range(5):
+            phi=theta+r.uniform(-1.6,1.6)
+            px=end[0]+r.uniform(-.10,.10)*h
+            py=end[1]+r.uniform(-.04,.055)*h
+            pz=end[2]+r.uniform(-.10,.10)*h
+            size=r.uniform(.115,.185)*h
+            dx=cos(phi)*size
+            dz=sin(phi)*size
+            up=size*(.42+r.random()*.40)
+            tilt=r.uniform(-.33,.33)*size
+            m.face("Maple leaves",[(px-dx,py-up,pz-dz),(px+dx,py-up,pz+dz),
+                                  (px+dx+tilt,py+up,pz+dz),(px-dx+tilt,py+up,pz-dz)],
+                   [(0,0),(1,0),(1,1),(0,1)])
+
+
+def pine(m,x,z,h):
+    """Sparse tiered pine beside the basin, including its three timber stakes."""
+    def trunk(t):
+        return Vector((x+.19*sin(t*2.6),t*h,z+.13*sin(t*3.3)))
+    for k in range(8):
+        t=k/8
+        m.rod("Bark",trunk(t),trunk(t+.125),.135*(1-t)+.012,.135*(.875-t)+.012,9)
+    for a in [0,2.1,4.2]:
+        m.rod("Oiled oak",(x+cos(a)*.8,0,z+sin(a)*.8),trunk(.28),.033,sides=6)
+    for i in range(41):
+        t=.29+.70*i/41
+        phi=i*2.399+RAND.uniform(-.22,.22)
+        radial=Vector((cos(phi),0,sin(phi)))
+        length=h*(.10+.34*(1-t))*RAND.uniform(.67,1.18)
+        mid=trunk(t)+radial*(length*.50)+Vector((0,-length*.06,0))
+        tip=trunk(t)+radial*length+Vector((0,length*.12,0))
+        m.rod("Branches",trunk(t),mid,.047*(1-t)+.009,.019,6)
+        m.rod("Branches",mid,tip,.019,.006,5)
+        for k in range(10):
+            offset=Vector((RAND.uniform(-.36,.36),RAND.uniform(-.18,.33),RAND.uniform(-.36,.36)))
+            p=mid.lerp(tip,RAND.uniform(.35,1.12))+offset
+            a=phi+RAND.uniform(-1.7,1.7)
+            radius=RAND.uniform(.41,.70)
+            side=Vector((cos(a),0,sin(a)))*radius
+            up=Vector((-.2*cos(phi),RAND.uniform(.4,.71),-.2*sin(phi)))*radius
+            m.face("Pine needles",[p-side-up,p+side-up,p+side+up,p-side+up],
+                   [(0,0),(1,0),(1,1),(0,1)])
+
+
+def walls(m):
+    b=m.box
+    m.section="Lobby and garden crosswalk"
+    # East-west, low glass lobby. South windows on the right when looking east.
+    b("Interior stone",-7.4,47.8,-.12,.0,-11.7,-1.7)
+    b("Interior stone",-4.65,4.65,-.12,.0,-2.0,.4)
+    b("Hall masonry",-7.7,-7.4,-.02,6.96,-11.8,-1.98)
+    b("Hall masonry",47.6,47.9,-.02,6.96,-11.8,-1.98)
+    for a,c in [(-7.55,-4.05),(4.15,7.0),(10.1,24.5),(27.5,47.8)]:
+        b("Warm gallery stone",a,c,0,6.95,-11.78,-11.45)
+        b("Shadow metal",a,c,.0,.064,-11.42,-11.39)
+    # Recessed exhibition door on the solid side of the lobby; glass gardens are
+    # opposite. Its jambs read as depth in the approach to the first plinth.
+    b("Warm gallery stone",6.99,10.11,3.6,6.95,-12.36,-11.45)
+    for x in [6.99,9.99]:
+        b("Bronze aluminium",x,x+.12,0,3.62,-12.63,-11.45)
+    b("Shadow metal",7.09,10.01,0,3.6,-12.80,-12.65)
+    for x in [7.17,8.57]:
+        b("Oiled oak",x,x+1.37,.048,3.44,-12.68,-12.62)
+    for x in [8.37,8.68]:
+        b("Brushed alloy",x,x+.025,.88,1.39,-12.61,-12.55)
+    # Slatted seating with two stone feet repeats the rhythm of the window bays.
+    for x in [14.3,31.1]:
+        for k in range(6):
+            b("Oiled oak",x,x+3.6,.42,.49,-10.69+k*.076,-10.63+k*.076)
+        for i in [.36,3.0]:
+            b("Soffit",x+i,x+i+.17,.04,.42,-10.71,-10.23)
+    b("Shadow metal",24.49,27.51,.0,3.17,-11.74,-11.52)
+    b("Oiled oak",24.61,27.40,.04,3.09,-11.53,-11.48)
+    b("Pale ceiling",-7.47,47.72,6.79,7.01,-11.61,-1.82)
+    for x in range(-7,48,3):
+        b("Soffit",x-.11,x+.11,6.26,6.82,-11.53,-1.93)
+        b("Limestone trim",x+.108,x+.133,6.26,6.34,-11.53,-1.93)
+        if x%2:
+            b("Shadow metal",x-.205,x-.105,6.35,6.43,-10.83,-10.67)
+            b("Lamp",x-.20,x-.115,6.343,6.353,-10.81,-10.7)
+    # Northbound passage between the southwest gallery and service core.
+    b("Interior stone",-4.35,4.35,-.12,0,-29.0,-11.44)
+    for x in [-4.34,4.15]:
+        b("Hall masonry",x,x+.2,0,5.65,-28.45,-11.5)
+        b("Shadow metal",x,x+.25,.0,.064,-28.45,-11.5)
+    b("Pale ceiling",-4.35,4.38,5.62,5.91,-28.45,-11.44)
+    for z in [-12.0,-15.1,-18.2,-21.3,-24.4,-27.5]:
+        b("Soffit",-4.35,4.35,5.24,5.63,z-.095,z+.095)
+        for x in [-3.12,3.12]:
+            b("Lamp",x-.1,x+.1,5.225,5.242,z-.071,z+.071)
+    # Garden slot and transverse public landing; open planting is visible west.
+    b("Interior stone",-14.1,15.6,-.12,0,-35.3,-28.4)
+    b("Pale ceiling",-14.1,15.6,5.65,5.95,-35.26,-28.41)
+    b("Hall masonry",-14.12,-4.33,0,5.66,-28.62,-28.41)
+    b("Hall masonry",4.27,15.64,0,5.66,-28.62,-28.41)
+    b("Warm gallery stone",2.31,15.64,0,5.66,-35.25,-35.03)
+    b("Warm gallery stone",15.47,15.73,0,5.66,-35.22,-28.44)
+    for z in [-35.1,-31.9,-28.5]:
+        b("Bronze aluminium",-14.1,-13.94,0,5.68,z-.04,z+.04)
+        b("Soffit",-14.1,15.61,5.27,5.68,z-.095,z+.095)
+    m.face("Frit glass",[(-14.05,0,-35.1),(-14.05,0,-28.5),
+                        (-14.05,5.60,-28.5),(-14.05,5.60,-35.1)])
+    b("Garden soil",-32,-14.1,-.2,-.07,-35.45,-25.4)
+    for x,z,h in [(-18.2,-32.4,4.8),(-24.3,-30.7,5.3)]:
+        tree(m,x,z,h)
+    # Deep landing flanked by two gallery bars, shut gallery doors to either side.
+    m.section="North gallery promenade"
+    b("Interior stone",-11.8,2.46,-.12,0,-57.8,-35.13)
+    b("Warm gallery stone",-14.12,-11.73,0,6.56,-35.38,-35.07)
+    for x in [-11.96,2.28]:
+        for a,c in [(-57.7,-49.4),(-46.9,-35.15)]:
+            b("Warm gallery stone" if x>0 else "Hall masonry",x,x+.22,0,6.6,a,c)
+        b("Hall masonry",x,x+.22,3.17,6.6,-49.41,-46.88)
+        b("Bronze aluminium",x+.03,x+.19,0,3.16,-49.4,-46.9)
+        for j in range(2):
+            b("Oiled oak",x+.025,x+.195,.03,3.09,-49.34+j*1.2,-48.16+j*1.2)
+    b("Warm gallery stone",-11.98,2.52,0,6.62,-57.9,-57.64)
+    b("Pale ceiling",-11.96,2.5,6.47,6.7,-57.86,-35.04)
+    for z in range(-56,-34,3):
+        b("Soffit",-11.91,2.47,6.08,6.49,z-.09,z+.09)
+        for x in [-10.9,1.38]:
+            b("Lamp",x-.075,x+.075,6.068,6.08,z-.065,z+.065)
+    # The near gallery door reveal and wood doors sit off the circulation axis.
+    for x in [-9.8,-7.9]:
+        b("Bronze aluminium",x,x+1.88,0,3.12,-57.62,-57.57)
+        b("Oiled oak",x+.05,x+1.82,.055,3.06,-57.565,-57.543)
+    for x in [-8.06,-7.79]:
+        b("Brushed alloy",x,x+.026,.83,1.42,-57.53,-57.46)
+
+
+def source_view(scene):
+    """Editable source opens on the approach with daylight for material preview."""
+    world=bpy.data.worlds.new("Museum · daytime")
+    world.use_nodes=True
+    bg=next(n for n in world.node_tree.nodes if n.type=="BACKGROUND")
+    bg.inputs[0].default_value=(.65,.72,.78,1)
+    bg.inputs[1].default_value=.65
+    scene.world=world
+    sun=bpy.data.lights.new("Museum · southwest sunlight","SUN")
+    sun.energy=2.1
+    sun.angle=.055
+    sun.color=(1,.87,.72)
+    light=bpy.data.objects.new(sun.name,sun)
+    scene.collection.objects.link(light)
+    light.rotation_euler=Vector((8,15,-11)).to_track_quat("-Z","Y").to_euler()
+    data=bpy.data.cameras.new("Museum · south entrance")
+    camera=bpy.data.objects.new(data.name,data)
+    scene.collection.objects.link(camera)
+    camera.location=(-10,-29,2.9)
+    camera.rotation_euler=(Vector((-3,1,2.5))-camera.location).to_track_quat("-Z","Y").to_euler()
+    data.lens=32
+    scene.camera=camera
+    scene.render.resolution_x=1600
+    scene.render.resolution_y=900
+
+
+def build():
+    window=bpy.context.window
+    original=window.scene
+    scene=bpy.data.scenes.new("ZJUMAA • Architecture")
+    window.scene=scene
+    before={id_type:set(getattr(bpy.data,id_type)) for id_type in
+            ["objects","meshes","curves","materials","images","cameras","lights","worlds"]}
+    try:
+        m=Museum(scene)
+        palette(m)
+        exterior(m)
+        walls(m)
+        m.finalize()
+        source_view(scene)
+        # Write only this scene and its linked geometry/images to the editable file.
+        source=ROOT/"source/museum.blend"
+        source.parent.mkdir(parents=True, exist_ok=True)
+        bpy.data.libraries.write(str(source),{scene},compress=True,fake_user=True)
+        target=ROOT/"public/models/museum.glb"
+        bpy.ops.export_scene.gltf(filepath=str(target),export_format="GLB",
+            use_active_scene=True,export_cameras=False,export_lights=False,
+            export_yup=True,export_animations=False,export_extras=False,
+            export_image_format="AUTO",export_materials="EXPORT")
+        print(f"Architecture: {len(scene.objects)} batches, {target.stat().st_size:,} bytes")
+    finally:
+        window.scene=original
+        bpy.data.scenes.remove(scene)
+        for kind,existing in before.items():
+            group=getattr(bpy.data,kind)
+            for data in set(group)-existing:
+                group.remove(data)
+
+
+if __name__=="__main__":
+    build()
