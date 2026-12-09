@@ -16,7 +16,7 @@ import {
   PMREMGenerator,
   Scene,
   Shape,
-  TextureLoader,
+  type Object3D,
   SRGBColorSpace,
   Vector3,
   type PerspectiveCamera,
@@ -24,8 +24,8 @@ import {
 } from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { loadPainting } from './painting'
+import { loadImage, loadModel } from './assets'
+import { makePainting, upgradePainting } from './painting'
 import { stations } from './route'
 import { idle } from './idle'
 
@@ -135,136 +135,204 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       pivot,
       home: new Vector3(s.x, s.base[1], s.z),
       size: new Vector3(),
-      loaded: false,
+      preview: undefined as Object3D | undefined,
+      detail: undefined as Object3D | undefined,
       pending: false,
+      nearby: false,
     }
   })
-  const loader = new GLTFLoader()
   let revision = 0
-  const url = (name: string) => import.meta.env.BASE_URL + 'models/' + name + '.glb'
+  const anisotropy = renderer.capabilities.getMaxAnisotropy()
+  const previews = Promise.all([
+    loadModel('previews/objects.glb'),
+    Promise.all(stations.map(s => s.kind === 'painting' ? loadImage('previews/' + s.file + '.jpg') : null)),
+  ]).then(([objects, scans]) => {
+    stations.forEach((station, i) => {
+      const model = scans[i]
+        ? makePainting(scans[i], anisotropy)
+        : objects.getObjectByName('preview_' + station.file)!.removeFromParent()
+      const asset = assets[i]
+      fit(i, model, asset.size)
+      asset.preview = model
+      asset.pivot.add(model)
+      mount(i, model)
+    })
+  })
   const architecture = Promise.all([
-    loader.loadAsync(url('museum')),
-    new TextureLoader().loadAsync(import.meta.env.BASE_URL + 'models/campus-horizon.jpg'),
-  ]).then(([result, horizon]) => {
+    loadModel('models/museum.glb'),
+    loadImage('models/campus-horizon.jpg'),
+    previews,
+  ]).then(([building, horizon]) => {
     horizon.mapping = EquirectangularReflectionMapping
     horizon.colorSpace = SRGBColorSpace
     scene.background = horizon
-    result.scene.traverse((o) => {
+    building.traverse((o) => {
       if (!(o instanceof Mesh)) return
       const m = Array.isArray(o.material) ? o.material[0] : o.material
       o.castShadow = !m.transparent && !/water|reflection|sunlight|shadow/i.test(m.name)
       o.receiveShadow = true
     })
-    scene.add(result.scene)
+    scene.add(building)
     renderer.shadowMap.needsUpdate = true
     revision++
     wake()
   })
-  function request(i: number) {
-    const asset = assets[i]
-    if (asset.pending) return
+  function fit(i: number, model: Object3D, size: Vector3) {
     const station = stations[i]
-    asset.pending = true
-    const modelReady = station.kind === 'painting'
-      ? loadPainting(station.file, renderer.capabilities.getMaxAnisotropy())
-      : loader.loadAsync(url(station.file)).then((gltf) => gltf.scene)
-    modelReady
-      .then(async (model) => {
-        const maps = new Set<NonNullable<MeshStandardMaterial['map']>>()
-        model.traverse((o) => {
-          if (!(o instanceof Mesh)) return
-          for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
-            if (material.map) maps.add(material.map)
-            if (material.normalMap) maps.add(material.normalMap)
-            if (material.bumpMap) maps.add(material.bumpMap)
-          }
-        })
-        for (const map of maps) {
-          await idle()
-          renderer.initTexture(map)
-        }
-        await renderer.compileAsync(model, camera, front)
-        const b = new Box3().setFromObject(model)
-        const center = b.getCenter(new Vector3())
-        b.getSize(asset.size)
-        const scale = station.span / (station.kind === 'painting' || station.support === 'wedge'
-          ? asset.size.y : Math.max(asset.size.x, asset.size.y, asset.size.z))
-        model.scale.multiplyScalar(scale)
-        model.position.copy(center).multiplyScalar(-scale)
-        asset.size.multiplyScalar(scale)
-        const lift = station.support === 'pins' ? 0.027 : station.support === 'scroll' ? 0.14 : 0
-        asset.home.y += asset.size.y / 2 + lift
-        asset.pivot.position.copy(asset.home)
-        asset.pivot.add(model)
-        if (station.support === 'pins') {
-          // Take the support heights from the actual blade silhouette.
-          const bounds = [-0.24, 0.24]
-          const nearest = bounds.map(() => Infinity)
-          asset.pivot.updateMatrixWorld(true)
-          const v = new Vector3()
-          model.traverse((o) => {
-            if (!(o instanceof Mesh)) return
-            const a = o.geometry.getAttribute('position')
-            for (let j = 0; j < a.count; j++) {
-              v.fromBufferAttribute(a, j).applyMatrix4(o.matrixWorld)
-              bounds.forEach((x, k) => {
-                if (Math.abs(v.x - asset.home.x - x * asset.size.x) < asset.size.x * 0.06)
-                  nearest[k] = Math.min(nearest[k], v.y - stations[i].base[1])
-              })
-            }
-          })
-          bounds.forEach((x, k) => {
-            const h = Number.isFinite(nearest[k]) ? Math.max(0.018, nearest[k] + 0.007) : lift + 0.1
-            const pin = block(0.012, h, 0.023, 0.003, metal)
-            pin.position.set(x * asset.size.x, stations[i].base[1] + h / 2, 0)
-            supports[i].group.add(pin)
-          })
-        }
-        if (station.support === 'wedge') {
-          const section = new Shape()
-          section.moveTo(-0.56, 0)
-          section.lineTo(0.54, 0)
-          section.lineTo(0.54, 0.024)
-          section.lineTo(-0.56, 0.268)
-          section.closePath()
-          const wedge = new Mesh(
-            new ExtrudeGeometry(section, {
-              depth: 0.23,
-              bevelEnabled: true,
-              bevelSize: 0.003,
-              bevelThickness: 0.003,
-              bevelSegments: 2,
-            }),
-            bed,
-          )
-          wedge.position.set(0, stations[i].base[1] + 0.002, -0.125)
-          supports[i].group.add(wedge)
-        }
-        if (station.support === 'scroll') {
-          const height = lift + asset.size.y - 0.016
-          for (const x of [-0.25, 0.25]) {
-            const leg = block(0.023, height, 0.029, 0.004, metal)
-            leg.position.set(asset.size.x * x, station.base[1] + height / 2, -0.043)
-            supports[i].group.add(leg)
-          }
-        }
-        asset.pivot.rotation.y = station.yaw
-        asset.loaded = true
-        revision++
-        wake()
-      })
-      .catch((e) => {
-        asset.pending = false
-        console.error('Exhibit load failed', station.file, e)
-      })
+    const bounds = new Box3().setFromObject(model)
+    const center = bounds.getCenter(new Vector3())
+    bounds.getSize(size)
+    const span = station.kind === 'painting' || station.support === 'wedge'
+      ? size.y : Math.max(size.x, size.y, size.z)
+    const scale = station.span / span
+    model.scale.multiplyScalar(scale)
+    model.position.copy(center).multiplyScalar(-scale)
+    size.multiplyScalar(scale)
   }
+
+  function mount(i: number, model: Object3D) {
+    const asset = assets[i], station = stations[i]
+    const lift = station.support === 'pins' ? 0.027 : station.support === 'scroll' ? 0.14 : 0
+    asset.home.y += asset.size.y / 2 + lift
+    asset.pivot.position.copy(asset.home)
+    if (station.support === 'pins') {
+      // Take the support heights from the actual blade silhouette.
+      const bounds = [-0.24, 0.24]
+      const nearest = bounds.map(() => Infinity)
+      asset.pivot.updateMatrixWorld(true)
+      const v = new Vector3()
+      model.traverse((o) => {
+        if (!(o instanceof Mesh)) return
+        const a = o.geometry.getAttribute('position')
+        for (let j = 0; j < a.count; j++) {
+          v.fromBufferAttribute(a, j).applyMatrix4(o.matrixWorld)
+          bounds.forEach((x, k) => {
+            if (Math.abs(v.x - asset.home.x - x * asset.size.x) < asset.size.x * 0.06)
+              nearest[k] = Math.min(nearest[k], v.y - stations[i].base[1])
+          })
+        }
+      })
+      bounds.forEach((x, k) => {
+        const h = Number.isFinite(nearest[k]) ? Math.max(0.018, nearest[k] + 0.007) : lift + 0.1
+        const pin = block(0.012, h, 0.023, 0.003, metal)
+        pin.position.set(x * asset.size.x, stations[i].base[1] + h / 2, 0)
+        supports[i].group.add(pin)
+      })
+    }
+    if (station.support === 'wedge') {
+      const section = new Shape()
+      section.moveTo(-0.56, 0)
+      section.lineTo(0.54, 0)
+      section.lineTo(0.54, 0.024)
+      section.lineTo(-0.56, 0.268)
+      section.closePath()
+      const wedge = new Mesh(
+        new ExtrudeGeometry(section, {
+          depth: 0.23,
+          bevelEnabled: true,
+          bevelSize: 0.003,
+          bevelThickness: 0.003,
+          bevelSegments: 2,
+        }),
+        bed,
+      )
+      wedge.position.set(0, stations[i].base[1] + 0.002, -0.125)
+      supports[i].group.add(wedge)
+      // Shallow padded lips below the separate obverse and reverse stone chips.
+      for (const [x, inner, outer, top] of [
+        [-0.43, 0.102, 0.166, 0.005], [-0.26, -0.122, -0.168, 0.017],
+      ]) {
+        const ledge = block(0.092, 0.008, Math.abs(outer - inner), 0.002, bed)
+        ledge.position.set(x, station.base[1] + top - 0.004, (inner + outer) / 2)
+        supports[i].group.add(ledge)
+      }
+    }
+    if (station.support === 'scroll') {
+      const height = lift + asset.size.y - 0.016
+      for (const x of [-0.25, 0.25]) {
+        const leg = block(0.023, height, 0.029, 0.004, metal)
+        leg.position.set(asset.size.x * x, station.base[1] + height / 2, -0.043)
+        supports[i].group.add(leg)
+      }
+    }
+    asset.pivot.rotation.y = station.yaw
+  }
+
+  function selectDetail(i: number) {
+    const a = assets[i]
+    if (!a.detail || a.detail === a.preview) return
+    if (a.detail.visible !== a.nearby) revision++
+    a.detail.visible = a.nearby
+    a.preview!.visible = !a.nearby
+  }
+
+  async function refine(i: number) {
+    const a = assets[i], s = stations[i]
+    if (s.kind === 'painting') {
+      const scan = await loadImage('paintings/' + s.file + '.webp')
+      await idle()
+      upgradePainting(a.preview as Group, scan, anisotropy)
+      renderer.initTexture(scan)
+      a.detail = a.preview
+    } else {
+      const model = await loadModel('models/' + s.file + '.glb')
+      const maps = new Set<NonNullable<MeshStandardMaterial['map']>>()
+      model.traverse(o => {
+        if (!(o instanceof Mesh)) return
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          for (const map of [m.map, m.normalMap, m.roughnessMap, m.bumpMap]) if (map) maps.add(map)
+        }
+      })
+      for (const map of maps) {
+        await idle()
+        renderer.initTexture(map)
+      }
+      await renderer.compileAsync(model, camera, front)
+      const size = new Vector3()
+      fit(i, model, size)
+      model.position.y += (size.y - a.size.y) / 2
+      a.pivot.add(model)
+      a.detail = model
+      selectDetail(i)
+    }
+    revision++
+    wake()
+  }
+
+  let queue: number[] = []
+  let working = 0
+  function pump() {
+    while (working < 2 && queue.length) {
+      const i = queue.shift()!, a = assets[i]
+      if (a.pending || a.detail) continue
+      a.pending = true
+      working++
+      refine(i).catch(error => console.warn('Exhibit detail:', stations[i].file, error))
+        .finally(() => {
+          working--
+          a.pending = false
+          pump()
+        })
+    }
+  }
+  function preload(current: number, destination: number, direction: number) {
+    assets.forEach((a, i) => {
+      a.nearby = Math.abs(current - i) <= 1
+      selectDetail(i)
+    })
+    const order = [destination, current, destination + direction, current + direction,
+      destination + 2 * direction, destination - direction]
+    queue = [...new Set(order)].filter(i => i >= 0 && i < stations.length)
+    pump()
+  }
+
   return {
     scene,
     front,
     assets,
     supports,
     architecture,
-    request,
+    preload,
     get revision() {
       return revision
     },

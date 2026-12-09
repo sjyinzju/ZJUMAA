@@ -70,6 +70,17 @@ main {
 .grab.turning {
   cursor: grabbing;
 }
+.retry-load {
+  position: fixed;
+  bottom: 8%;
+  left: 7.3%;
+  padding: .55em 1em;
+  background: #f3eee4;
+  color: #332e27;
+  border: 1px solid currentColor;
+  font: inherit;
+  cursor: pointer;
+}
 .accessible {
   position: absolute;
   inline-size: 1px;

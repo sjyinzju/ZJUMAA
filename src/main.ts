@@ -17,6 +17,7 @@ import { preparePool } from './pool'
 import { idle } from './idle'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#gallery')!
+window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
 document.querySelector('main')!.style.setProperty('--route-screens', String(routeScreens))
 const arrival = document.querySelector<HTMLPictureElement>('#arrival')!
 const enter = document.querySelector<HTMLButtonElement>('#enter')!
@@ -70,7 +71,8 @@ let active = -1,
   cacheRevision = -1,
   cacheShadow = false
 let museumReady = false
-let lastPrefetch = -1
+let lastPrefetch = ''
+let direction = 1
 let updatePool: ReturnType<typeof preparePool>
 world.architecture
   .then(async () => {
@@ -86,7 +88,15 @@ world.architecture
     await idle()
     await view.warm(renderer)
   })
-  .catch((e) => console.error('Museum load failed', e))
+  .catch((error) => {
+    console.error('Museum load failed', error)
+    if (museumReady) return
+    const retry = document.createElement('button')
+    retry.className = 'retry-load'
+    retry.textContent = '重新载入展览'
+    retry.onclick = () => location.reload()
+    document.body.append(retry)
+  })
 
 function wake() {
   if (!frame && !document.hidden) frame = requestAnimationFrame(draw)
@@ -161,16 +171,14 @@ function draw(time: number) {
   if (requestedResize) resize()
   const dt = Math.min(0.055, Math.max(1 / 240, (time - lastTime) / 1000))
   lastTime = time
-  p = media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
+  p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
   if (Math.abs(p - target) < 0.000012) p = target
-  const here = stations.findIndex((s) => p <= s.end)
-  const next = here < 0 ? stations.length - 1 : here
-  const approachingNext = p >= stations[next].start
-  const prefetch = 2 * next + Number(approachingNext)
+  const next = stationAt(p)
+  const destination = stationAt(target)
+  const prefetch = `${next}/${destination}/${direction}`
   if (museumReady && prefetch !== lastPrefetch) {
     lastPrefetch = prefetch
-    world.request(next)
-    if (next + 1 < stations.length && approachingNext) world.request(next + 1)
+    world.preload(next, destination, direction)
   }
   cameraAt(p, eye, aim)
   const entry = entranceTime(p)
@@ -194,7 +202,7 @@ function draw(time: number) {
   const painting = station?.kind === 'painting'
   const local = station ? range(p, station.start, station.end) : 0
   const blend =
-    station && world.assets[index].loaded
+    station && museumReady
       ? ease(local / 0.155) * (1 - ease((local - 0.835) / 0.165))
       : 0
   const q = range(local, 0.155, 0.835)
@@ -247,15 +255,17 @@ function draw(time: number) {
     const width = painting ? a.size.x : Math.hypot(a.size.x, a.size.z)
     const whole = Math.min(frustumH * fitHeight / a.size.y, frustumH * camera.aspect * fitWidth / width)
     const zoom = painting ? ease(range(q, 0.22, 0.42)) * (1 - ease(range(q, 0.83, 1))) : 0
-    const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * 0.89 / width)
+    const nx = narrow ? 0 : 0.36
+    const closeWidth = Math.min(0.89, 0.95 - Math.abs(nx))
+    const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * closeWidth / width)
     const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom)
     const projectedHeight = scale * a.size.y / frustumH
-    const nx = narrow ? 0 : 0.36 * (1 - zoom)
     const restY = narrow ? Math.min(-0.2, whole * a.size.y / frustumH - 0.69)
       : wideObject ? whole * a.size.y / frustumH - 0.79 : -0.055
     // At magnification, move the top and bottom edges through the viewport in reading order.
     const scan = ease(range(q, 0.42, 0.83))
-    const ny = restY * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - 0.84)
+    const readingHeight = narrow ? Math.min(0.62, projectedHeight * 0.76) : 0.84
+    const ny = restY * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - readingHeight)
     desired.set(nx * viewingDepth * fov * camera.aspect, ny * viewingDepth * fov, -viewingDepth)
     camera.localToWorld(desired)
     a.pivot.position.lerpVectors(a.home, desired, blend)
@@ -306,7 +316,12 @@ function draw(time: number) {
   }
   text.render(renderer, chapter, reveal, dust)
   if (museumReady && arrival.isConnected) arrival.remove()
-  if (p !== target || waterMoving) wake()
+  if ((museumReady && p !== target) || waterMoving) wake()
+}
+
+function stationAt(progress: number) {
+  const index = stations.findIndex(s => progress <= s.end)
+  return index < 0 ? stations.length - 1 : index
 }
 
 enter.addEventListener('click', () =>
@@ -315,7 +330,9 @@ enter.addEventListener('click', () =>
 window.addEventListener(
   'scroll',
   () => {
-    target = clamp(scrollY / maxScroll)
+    const nextTarget = clamp(scrollY / maxScroll)
+    if (nextTarget !== target) direction = Math.sign(nextTarget - target)
+    target = nextTarget
     wake()
   },
   { passive: true },
@@ -332,6 +349,10 @@ document.addEventListener('visibilitychange', () => {
   } else wake()
 })
 media.addEventListener('change', wake)
+window.addEventListener('online', () => {
+  lastPrefetch = ''
+  wake()
+})
 resize()
 p = target
 wake()
