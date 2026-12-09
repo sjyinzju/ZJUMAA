@@ -2,6 +2,7 @@ import './style.css'
 import {
   ACESFilmicToneMapping,
   MathUtils,
+  Euler,
   PerspectiveCamera,
   Quaternion,
   Vector3,
@@ -10,12 +11,13 @@ import {
 import { Compositor } from './compositor'
 import { exhibits, introduction } from './copy'
 import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, range, stations } from './route'
+import { cameraAt, clamp, ease, entranceTime, entryButtonStop, range, routeScreens, stations } from './route'
 import { makeWorld } from './world'
 import { preparePool } from './pool'
 import { idle } from './idle'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#gallery')!
+document.querySelector('main')!.style.setProperty('--route-screens', String(routeScreens))
 const arrival = document.querySelector<HTMLPictureElement>('#arrival')!
 const enter = document.querySelector<HTMLButtonElement>('#enter')!
 const reader = document.querySelector<HTMLElement>('#reading')!
@@ -49,9 +51,11 @@ const aim = new Vector3(),
 const baseRotation = new Quaternion(),
   spin = new Quaternion(),
   delta = new Quaternion()
-const identity = new Quaternion(),
+const homeRotation = new Quaternion(),
   axis = new Vector3(0, 1, 0)
 const offsets = stations.map(() => new Quaternion())
+const tilt = stations.map(() => new Euler(0, 0, 0, 'YXZ'))
+let pointerX = 0, pointerY = 0
 const media = window.matchMedia('(prefers-reduced-motion: reduce)')
 let w = 0,
   h = 0,
@@ -66,9 +70,11 @@ let active = -1,
   cacheRevision = -1,
   cacheShadow = false
 let museumReady = false
+let lastPrefetch = -1
+let updatePool: ReturnType<typeof preparePool>
 world.architecture
   .then(async () => {
-    preparePool(renderer, world.scene, camera)
+    updatePool = preparePool(renderer, world.scene, camera)
     museumReady = true
     wake()
     await idle()
@@ -119,14 +125,25 @@ grab.addEventListener('pointerdown', (e) => {
   pointer = e.pointerId
   grab.setPointerCapture(pointer)
   grab.classList.add('turning')
+  pointerX = e.clientX
+  pointerY = e.clientY
   ball(lastBall, e.clientX, e.clientY)
 })
 grab.addEventListener('pointermove', (e) => {
   if (e.pointerId !== pointer || active < 0) return
-  ball(newBall, e.clientX, e.clientY)
-  delta.setFromUnitVectors(lastBall, newBall)
-  offsets[active].premultiply(delta).normalize()
-  lastBall.copy(newBall)
+  if (stations[active].kind === 'painting') {
+    const angles = tilt[active]
+    angles.y = MathUtils.clamp(angles.y + (e.clientX - pointerX) / ballRadius * 0.7, -0.32, 0.32)
+    angles.x = MathUtils.clamp(angles.x + (e.clientY - pointerY) / ballRadius * 0.55, -0.16, 0.16)
+    offsets[active].setFromEuler(angles)
+    pointerX = e.clientX
+    pointerY = e.clientY
+  } else {
+    ball(newBall, e.clientX, e.clientY)
+    delta.setFromUnitVectors(lastBall, newBall)
+    offsets[active].premultiply(delta).normalize()
+    lastBall.copy(newBall)
+  }
   wake()
 })
 function release() {
@@ -146,19 +163,26 @@ function draw(time: number) {
   lastTime = time
   p = media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
   if (Math.abs(p - target) < 0.000012) p = target
-  if (museumReady || p > 0.16) world.request(0)
-  if (Math.max(p, target) > 0.27) world.request(1)
-  if (Math.max(p, target) > 0.55) world.request(2)
+  const here = stations.findIndex((s) => p <= s.end)
+  const next = here < 0 ? stations.length - 1 : here
+  const approachingNext = p >= stations[next].start
+  const prefetch = 2 * next + Number(approachingNext)
+  if (museumReady && prefetch !== lastPrefetch) {
+    lastPrefetch = prefetch
+    world.request(next)
+    if (next + 1 < stations.length && approachingNext) world.request(next + 1)
+  }
   cameraAt(p, eye, aim)
-  if (w / h < 0.95 && p < 0.24) {
-    const atDoor = ease(range(p, 0.035, 0.075)) * (1 - ease(range(p, 0.18, 0.24)))
+  const entry = entranceTime(p)
+  if (w / h < 0.95 && entry < 0.24) {
+    const atDoor = ease(range(entry, 0.035, 0.075)) * (1 - ease(range(entry, 0.18, 0.24)))
     eye.z += 4 * atDoor
     aim.x += 3.65 * atDoor
     aim.y += 1.35 * atDoor
   }
-  if (w / h < 0.95 && p < 0.075) {
+  if (w / h < 0.95 && entry < 0.075) {
     // On a portrait screen widen the view of both the western pool and the door.
-    const opening = 1 - ease(p / 0.075)
+    const opening = 1 - ease(entry / 0.075)
     eye.z += opening * 8
     aim.x -= opening * 1.5
   }
@@ -167,6 +191,7 @@ function draw(time: number) {
   camera.updateMatrixWorld()
   const index = stations.findIndex((s) => p > s.start && p < s.end)
   const station = stations[index]
+  const painting = station?.kind === 'painting'
   const local = station ? range(p, station.start, station.end) : 0
   const blend =
     station && world.assets[index].loaded
@@ -177,20 +202,20 @@ function draw(time: number) {
     reveal = 0,
     dust = 0,
     wash = 0
-  if (p < 0.063) {
+  if (entry < 0.063) {
     chapter = 0
     reveal = 1
-    dust = ease(range(p, 0.003, 0.059))
+    dust = ease(range(entry, 0.003, 0.059))
     wash = 0.93 * (1 - dust)
-  } else if (p < 0.18) {
+  } else if (entry < 0.18) {
     chapter = 1
-    reveal = ease(range(p, 0.069, 0.099))
-    dust = ease(range(p, 0.139, 0.176))
+    reveal = ease(range(entry, 0.069, 0.099))
+    dust = ease(range(entry, 0.139, 0.176))
     wash = 0.94 * reveal * (1 - dust)
   } else if (station && blend > 0.999 && q > 0 && q < 1) {
     chapter = index + 2
-    reveal = ease(range(q, 0, 1 / 3))
-    dust = ease(range(q, 0.5, 11 / 12))
+    reveal = ease(range(q, 0, painting ? 0.12 : 1 / 3))
+    dust = ease(range(q, painting ? 0.22 : 0.5, painting ? 0.43 : 11 / 12))
   }
 
   if (active !== index || blend === 0) {
@@ -199,13 +224,14 @@ function draw(time: number) {
       world.scene.add(old.pivot)
       old.pivot.position.copy(old.home)
       old.pivot.scale.setScalar(1)
-      old.pivot.quaternion.identity()
+      old.pivot.rotation.set(0, stations[active].yaw, 0)
       world.supports[active].shadow.visible = true
       release()
     }
     active = blend > 0 ? index : -1
     cacheStation = -1
   }
+  const waterMoving = !blend && !media.matches && !!updatePool?.(time * 0.001)
   if (blend > 0) {
     active = index
     const a = world.assets[index],
@@ -215,27 +241,29 @@ function draw(time: number) {
     const fov = Math.tan(MathUtils.degToRad(camera.fov / 2))
     const viewingDepth = 1.95
     const frustumH = 2 * fov * viewingDepth
-    const fitHeight = narrow ? (index === 0 ? 0.43 : 0.57) : index === 0 ? 0.72 : 0.83
-    const fitWidth = narrow ? 0.79 : 0.49
-    const width = index === 0 ? Math.hypot(a.size.x, a.size.z) : a.size.x
-    const scale = Math.min(
-      (frustumH * fitHeight) / a.size.y,
-      (frustumH * camera.aspect * fitWidth) / width,
-    )
-    const nx = narrow ? 0 : 0.36
-    const projectedHeight = (scale * a.size.y) / frustumH
-    const ny = narrow
-      ? Math.min(-0.2, projectedHeight - 0.69)
-      : index === 0
-        ? projectedHeight - 0.79
-        : -0.055
+    const wideObject = a.size.x > a.size.y * 1.45
+    const fitHeight = narrow ? (painting ? 0.55 : wideObject ? 0.44 : 0.57) : (wideObject ? 0.73 : 0.83)
+    const fitWidth = narrow ? 0.80 : 0.49
+    const width = painting ? a.size.x : Math.hypot(a.size.x, a.size.z)
+    const whole = Math.min(frustumH * fitHeight / a.size.y, frustumH * camera.aspect * fitWidth / width)
+    const zoom = painting ? ease(range(q, 0.22, 0.42)) * (1 - ease(range(q, 0.83, 1))) : 0
+    const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * 0.89 / width)
+    const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom)
+    const projectedHeight = scale * a.size.y / frustumH
+    const nx = narrow ? 0 : 0.36 * (1 - zoom)
+    const restY = narrow ? Math.min(-0.2, whole * a.size.y / frustumH - 0.69)
+      : wideObject ? whole * a.size.y / frustumH - 0.79 : -0.055
+    // At magnification, move the top and bottom edges through the viewport in reading order.
+    const scan = ease(range(q, 0.42, 0.83))
+    const ny = restY * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - 0.84)
     desired.set(nx * viewingDepth * fov * camera.aspect, ny * viewingDepth * fov, -viewingDepth)
     camera.localToWorld(desired)
     a.pivot.position.lerpVectors(a.home, desired, blend)
     a.pivot.scale.setScalar(MathUtils.lerp(1, scale, blend))
-    spin.setFromAxisAngle(axis, Math.PI * 2 * q)
+    spin.setFromAxisAngle(axis, painting ? 0 : Math.PI * 2 * q)
     baseRotation.copy(camera.quaternion).multiply(offsets[index]).multiply(spin)
-    a.pivot.quaternion.slerpQuaternions(identity, baseRotation, blend)
+    homeRotation.setFromAxisAngle(axis, station.yaw)
+    a.pivot.quaternion.slerpQuaternions(homeRotation, baseRotation, blend)
     if (
       cacheStation !== index ||
       cacheRevision !== world.revision ||
@@ -250,7 +278,7 @@ function draw(time: number) {
       cacheShadow = world.supports[index].shadow.visible
     }
     renderer.clear()
-    view.render(renderer, blend, 0, ease(range(q, 0, 0.12)) * (1 - ease(range(q, 0.75, 0.94))))
+    view.render(renderer, blend, 0, ease(range(q, 0, 0.12)) * (1 - ease(range(q, painting ? 0.23 : 0.75, painting ? 0.44 : 0.94))))
     renderer.clearDepth()
     renderer.render(world.front, camera)
     center.copy(a.pivot.position).project(camera)
@@ -259,13 +287,15 @@ function draw(time: number) {
     ballRadius = Math.max(65, Math.min(w * 0.39, h * 0.34))
     if (blend > 0.45) {
       const bw = Math.min(w * 0.9, Math.max(120, ((scale * a.size.x) / frustumH) * h + 45))
-      const bh = Math.min(h * 0.86, Math.max(110, ((scale * a.size.y) / frustumH) * h + 38))
+      const bh = Math.max(110, ((scale * a.size.y) / frustumH) * h + 38)
+      const top = Math.max(0, ballY - bh / 2)
+      const bottom = Math.min(h, ballY + bh / 2)
       Object.assign(grab.style, {
         display: 'block',
         left: ballX - bw * 0.5 + 'px',
-        top: ballY - bh * 0.5 + 'px',
+        top: top + 'px',
         width: bw + 'px',
-        height: bh + 'px',
+        height: Math.max(0, bottom - top) + 'px',
       })
     } else grab.style.display = 'none'
   } else {
@@ -276,11 +306,11 @@ function draw(time: number) {
   }
   text.render(renderer, chapter, reveal, dust)
   if (museumReady && arrival.isConnected) arrival.remove()
-  if (p !== target) wake()
+  if (p !== target || waterMoving) wake()
 }
 
 enter.addEventListener('click', () =>
-  window.scrollTo({ top: 0.12 * maxScroll, behavior: media.matches ? 'instant' : 'smooth' }),
+  window.scrollTo({ top: entryButtonStop * maxScroll, behavior: media.matches ? 'instant' : 'smooth' }),
 )
 window.addEventListener(
   'scroll',

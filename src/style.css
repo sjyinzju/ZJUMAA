@@ -26,8 +26,8 @@ body {
   margin: 0;
 }
 main {
-  height: 2600vh;
-  height: 2600svh;
+  height: calc(var(--route-screens, 66) * 100vh);
+  height: calc(var(--route-screens, 66) * 100svh);
 }
 #arrival img {
   position: fixed;
@@ -65,7 +65,7 @@ main {
   position: fixed;
   display: none;
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
 }
 .grab.turning {
   cursor: grabbing;

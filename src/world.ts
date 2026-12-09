@@ -25,7 +25,7 @@ import {
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { exhibits } from './copy'
+import { loadPainting } from './painting'
 import { stations } from './route'
 import { idle } from './idle'
 
@@ -73,8 +73,9 @@ function plinth(i: number) {
   const foot = block(w - 0.06, 0.036, d - 0.06, 0.004, bed)
   foot.position.y = 0.018
   group.add(foot, body, shade(w * 1.66, d * 1.72, 0.009))
-  const shadow = shade(i === 0 ? 0.55 : w * 0.95, i === 0 ? 0.29 : d * 0.74, h + 0.002)
+  const shadow = shade(w * 0.88, d * 0.65, h + 0.002)
   group.add(shadow)
+  group.rotation.y = station.yaw
   return { group, shadow }
 }
 
@@ -162,16 +163,20 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   function request(i: number) {
     const asset = assets[i]
     if (asset.pending) return
+    const station = stations[i]
     asset.pending = true
-    loader
-      .loadAsync(url(exhibits[i].file))
-      .then(async ({ scene: model }) => {
+    const modelReady = station.kind === 'painting'
+      ? loadPainting(station.file, renderer.capabilities.getMaxAnisotropy())
+      : loader.loadAsync(url(station.file)).then((gltf) => gltf.scene)
+    modelReady
+      .then(async (model) => {
         const maps = new Set<NonNullable<MeshStandardMaterial['map']>>()
         model.traverse((o) => {
           if (!(o instanceof Mesh)) return
           for (const material of Array.isArray(o.material) ? o.material : [o.material]) {
             if (material.map) maps.add(material.map)
             if (material.normalMap) maps.add(material.normalMap)
+            if (material.bumpMap) maps.add(material.bumpMap)
           }
         })
         for (const map of maps) {
@@ -182,18 +187,16 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
         const b = new Box3().setFromObject(model)
         const center = b.getCenter(new Vector3())
         b.getSize(asset.size)
-        const scale =
-          i === 2
-            ? 1.33 / asset.size.y
-            : (i === 0 ? 0.43 : 0.72) / Math.max(asset.size.x, asset.size.y, asset.size.z)
+        const scale = station.span / (station.kind === 'painting' || station.support === 'wedge'
+          ? asset.size.y : Math.max(asset.size.x, asset.size.y, asset.size.z))
         model.scale.multiplyScalar(scale)
         model.position.copy(center).multiplyScalar(-scale)
         asset.size.multiplyScalar(scale)
-        const lift = i === 1 ? 0.027 : 0
+        const lift = station.support === 'pins' ? 0.027 : station.support === 'scroll' ? 0.14 : 0
         asset.home.y += asset.size.y / 2 + lift
         asset.pivot.position.copy(asset.home)
         asset.pivot.add(model)
-        if (i === 1) {
+        if (station.support === 'pins') {
           // Take the support heights from the actual blade silhouette.
           const bounds = [-0.24, 0.24]
           const nearest = bounds.map(() => Infinity)
@@ -217,7 +220,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
             supports[i].group.add(pin)
           })
         }
-        if (i === 2) {
+        if (station.support === 'wedge') {
           const section = new Shape()
           section.moveTo(-0.56, 0)
           section.lineTo(0.54, 0)
@@ -237,12 +240,22 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
           wedge.position.set(0, stations[i].base[1] + 0.002, -0.125)
           supports[i].group.add(wedge)
         }
+        if (station.support === 'scroll') {
+          const height = lift + asset.size.y - 0.016
+          for (const x of [-0.25, 0.25]) {
+            const leg = block(0.023, height, 0.029, 0.004, metal)
+            leg.position.set(asset.size.x * x, station.base[1] + height / 2, -0.043)
+            supports[i].group.add(leg)
+          }
+        }
+        asset.pivot.rotation.y = station.yaw
         asset.loaded = true
         revision++
         wake()
       })
       .catch((e) => {
-        console.error('Exhibit load failed', exhibits[i].file, e)
+        asset.pending = false
+        console.error('Exhibit load failed', station.file, e)
       })
   }
   return {

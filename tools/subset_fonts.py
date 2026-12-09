@@ -16,7 +16,7 @@ out.mkdir(parents=True, exist_ok=True)
 for weight, label in [(400, "regular"), (700, "bold")]:
     font = TTFont(args.font)
     cutter = subset.Subsetter()
-    cutter.populate(text="".join(ch for ch in text if ord(ch) > 127) + " ")
+    cutter.populate(text="".join(ch for ch in text if ord(ch) > 127) + " ZJUMAA")
     cutter.subset(font)
     instantiateVariableFont(font, {"wght": weight}, inplace=True)
     font.flavor = "woff2"

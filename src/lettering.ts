@@ -14,7 +14,7 @@ import {
   Vector2,
   type WebGLRenderer,
 } from 'three'
-import { exhibits, introduction, invitation, museumName } from './copy'
+import { exhibits, introduction, invitation, monogram, museumName } from './copy'
 import { idle } from './idle'
 
 // Both passes use the same release field in CSS pixels. Reversing the scroll
@@ -34,10 +34,10 @@ function layout(index: number, width: number, height: number) {
   const left = Math.round(width * (narrow ? 0.076 : 0.073))
   const top = Math.round(height * (hero ? 0.11 : narrow ? 0.075 : 0.32))
   const block = Math.floor(
-    narrow ? width - left * 2 : Math.min(width * (hero ? 0.5 : 0.33), hero ? 850 : 490),
+    narrow ? width - left * 2 : Math.min(width * (hero ? 0.67 : 0.33), hero ? 1050 : 490),
   )
   const title = hero
-    ? Math.min(narrow ? 54 : 86, Math.round(width * (narrow ? 0.125 : 0.058)))
+    ? Math.min(narrow ? 50 : 76, Math.floor(block / ((narrow ? museumName.slice(4).length : museumName.length) * 1.035)))
     : Math.min(narrow ? 31 : 48, Math.round(width * (narrow ? 0.076 : 0.033)))
   const body = narrow
     ? Math.max(15, Math.min(18, width * 0.041))
@@ -80,18 +80,17 @@ function drawBlock(index: number, size: Layout, dpr: number) {
   const ink = hero || intro ? '#242c29' : '#fff7e8'
   ctx.fillStyle = ink
   if (hero) {
-    // The university name and the museum name form one title with two levels.
     font(700, eyebrow, eyebrow * 0.23)
     ctx.fillStyle = '#964331'
     ctx.fillRect(0, eyebrow * 0.49, narrow ? 23 : 36, 1.5)
     ctx.fillStyle = ink
-    ctx.fillText(museumName.slice(0, 4), narrow ? 34 : 50, 0)
+    ctx.fillText(monogram, narrow ? 34 : 50, 0)
     font(700, title, title * 0.025)
     if (narrow) {
-      ctx.fillText(museumName.slice(4, -3), 0, headingY)
-      ctx.fillText(museumName.slice(-3), 0, headingY + title * 1.08)
+      ctx.fillText(museumName.slice(0, 4), 0, headingY)
+      ctx.fillText(museumName.slice(4), 0, headingY + title * 1.08)
     } else {
-      ctx.fillText(museumName.slice(4), 0, headingY)
+      ctx.fillText(museumName, 0, headingY)
     }
     font(400, narrow ? 17 : 19, 2.1)
     ctx.fillText(invitation, 1, buttonY + 5)
@@ -103,7 +102,10 @@ function drawBlock(index: number, size: Layout, dpr: number) {
       ctx.fillRect(0, 0, 42, 2)
     } else {
       font(700, title, title * 0.045)
-      ctx.fillText(exhibits[index - 2].name, 0, 0)
+      const heading = exhibits[index - 2].name
+      const fit = Math.min(1, (block - 2) / ctx.measureText(heading).width)
+      if (fit < 1) font(700, Math.floor(title * fit), title * 0.035)
+      ctx.fillText(heading, 0, 0)
     }
     ctx.fillStyle = ink
     font(400, body, body * 0.045)
@@ -154,7 +156,7 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
   let state = 2026 + index
   const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
   // Reservoir sampling keeps fine characters represented across the full block.
-  const limit = box.narrow ? 1350 : 2300
+  const limit = box.narrow ? 2100 : 3500
   let samples = 0
   const step = Math.max(1, Math.round(dpr * 1.6))
   for (let y = 0; y < el.height; y += step) {
@@ -177,20 +179,21 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
     depthTest: false,
     depthWrite: false,
     uniforms,
-    vertexShader: `attribute float seed; uniform float dust,ratio,drift; uniform vec2 size; varying float alpha;
+    vertexShader: `attribute float seed; uniform float dust,ratio,drift; uniform vec2 size; varying float alpha,plume;
     ${releaseField}
     void main(){
       float start=release(vec2(position.x,-position.y),size);
-      float t=clamp((dust-start)/.29,0.,1.);
-      float wave=seed*6.283;
+      float t=clamp((dust-start)/max(.35,1.-start),0.,1.);
+      float wave=seed*6.283, band=position.y*.025+position.x*.008;
       vec3 p=position;
-      p.x+=drift*(t*(22.+54.*seed)+t*t*(13.+17.*sin(wave)));
-      p.y+=drift*(t*(12.+24.*seed)+sin(t*4.+wave)*14.*t);
-      alpha=smoothstep(-.035,.03,dust-start)*(1.-smoothstep(.12,.99,t))*.82;
+      p.x+=drift*(t*(65.+105.*seed)+t*t*48.+t*18.*sin(band+wave*.4+t*6.));
+      p.y+=drift*t*(23.+70.*seed+27.*sin(band-t*5.)+17.*cos(wave+t*7.));
+      plume=smoothstep(.74,.90,seed);
+      alpha=smoothstep(-.024,.042,dust-start)*(1.-smoothstep(.42,1.,t))*mix(.94,.19,plume);
       gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
-      gl_PointSize=ratio*(.85+seed*1.25)*(1.-t*.45);
+      gl_PointSize=ratio*mix(1.4+2.1*seed,6.+11.*t,plume)*(1.-.16*t);
     }`,
-    fragmentShader: `uniform vec3 ink; varying float alpha; void main(){gl_FragColor=vec4(ink,alpha*(1.-smoothstep(.18,.5,length(gl_PointCoord-.5))));}`,
+    fragmentShader: `uniform vec3 ink; varying float alpha,plume; void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(ink,alpha*(1.-smoothstep(mix(.16,.0,plume),.5,r)));}`,
   })
   const points = new Points(geo, mist)
   points.frustumCulled = false
