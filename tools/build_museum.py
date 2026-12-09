@@ -10,6 +10,7 @@ import random
 
 import bpy
 from mathutils import Vector
+from mathutils.geometry import tessellate_polygon
 
 ROOT = Path(__file__).resolve().parents[1]
 SURFACES = ROOT / ".cache/architecture"
@@ -103,22 +104,50 @@ class Museum:
             obj=bpy.data.objects.new(mesh.name,mesh)
             self.scene.collection.objects.link(obj)
 
-    def letters(self,label,x,y,z,size,mat,depth=.018,scale_x=1):
-        curve=bpy.data.curves.new(label,"FONT")
-        curve.body=label
-        curve.size=size
-        curve.align_x="CENTER"
-        curve.extrude=depth
-        curve.bevel_depth=.005
-        curve.bevel_resolution=1
-        curve.resolution_u=5
-        obj=bpy.data.objects.new(label,curve)
-        self.scene.collection.objects.link(obj)
-        obj.location=(x,-z,y)
-        obj.rotation_euler.x=pi/2
-        obj.scale.x=scale_x
-        curve.materials.append(self.materials[mat])
-        return obj
+
+def pool_sculpture(m):
+    # Silhouettes traced in the front view of 63fddc7f…png, including the two
+    # open A's. Coordinates share the same baseline, cap height and spacing.
+    def bend(start,control1,control2,end):
+        points=[]
+        for i in range(1,13):
+            t=i/12
+            s=1-t
+            points.append(tuple(s**3*a+3*s*s*t*b+3*s*t*t*c+t**3*d
+                                for a,b,c,d in zip(start,control1,control2,end)))
+        return points
+    contours=[
+        [(30,32),(129,32),(130,45),(51,354),(132,354),(132,370),(29,370),
+         (29,352),(110,47),(30,47)],
+        [(194,32),(217,32),(217,316)]
+        +bend((217,316),(217,357),(191,371),(145,371))
+        +[(145,351)]
+        +bend((145,351),(179,351),(194,342),(194,317)),
+        [(262,32),(288,32),(288,316)]
+        +bend((288,316),(288,336),(295,345),(315,345))
+        +bend((315,345),(331,345),(339,335),(339,316))
+        +[(339,32),(367,32),(367,316)]
+        +bend((367,316),(367,352),(346,371),(315,371))
+        +bend((315,371),(283,371),(262,352),(262,316)),
+        [(425,370),(425,32),(456,32),(488,175),(518,32),(551,32),
+         (551,370),(522,370),(522,151),(503,230),(474,230),(455,147),(455,370)],
+        [(580,370),(619,32),(671,32),(714,370),(672,370),(647,166),(623,370)],
+        [(733,370),(775,32),(832,32),(877,370),(831,370),(804,176),(779,370)],
+    ]
+    m.section="ZJUMAA sculpture"
+    for outline,depth in zip(contours,[.09,.115,.135,.18,.24,.28]):
+        xy=[(-13.24+(px-453)*.00785,.05+(371-py)*.00785) for px,py in outline]
+        area=sum(a[0]*b[1]-b[0]*a[1] for a,b in zip(xy,xy[1:]+xy[:1]))
+        if area<0: xy.reverse()
+        front=[(x,y,-.58) for x,y in xy]
+        back=[(x,y,-.58-depth) for x,y in xy]
+        for tri in tessellate_polygon([[Vector((x,y,0)) for x,y in xy]]):
+            m.face("Sculpture enamel",[front[i] for i in tri])
+            m.face("Sculpture edges",[back[i] for i in reversed(tri)])
+        for i in range(len(xy)):
+            j=(i+1)%len(xy)
+            m.face("Sculpture edges",[front[j],front[i],back[i],back[j]])
+    m.section="South entrance"
 
 
 def palette(m):
@@ -129,6 +158,7 @@ def palette(m):
         ("Interior stone",(130,127,119),.36,.07,1,"floor.jpg"),
         ("Granite paving",(180,181,174),.79,0,1,"paving.jpg"),
         ("Maple leaves",(94,106,63),.92,0,1,"foliage.png",True),
+        ("Garden planting",(72,88,52),.94,0,1,"garden.png",True),
         ("Pine needles",(82,99,53),.91,0,1,"needles.png",True),
         ("Portal lettering",(64,68,65),.8,0,1,"portal.png",True),
         ("Frit glass",(137,184,184),.21,.16,.12),
@@ -144,6 +174,8 @@ def palette(m):
         ("Limestone trim",(211,205,190),.74),
         ("Oxide red",(137,61,46),.73),
         ("Silver tile",(211,211,202),.61,.17),
+        ("Sculpture enamel",(223,226,221),.34,.28),
+        ("Sculpture edges",(119,131,132),.39,.46),
         ("Pool granite",(84,87,79),.43,.14),
         ("Pool glaze",(49,65,62),.23,.10,.89),
         ("Garden soil",(71,74,51),.94),
@@ -172,14 +204,21 @@ def exterior(m):
     # Basin floor permits the reflection chamber to extend beneath the plaza.
     # The contact between the main pier and pool is deliberately recessed.
     b("Granite paving",-31,47,-.3,-.025,-8,-2)
-    b("Precast masonry",-34,-7.5,0,7.85,-26,-2.4)
-    b("Limestone trim",-34.05,-7.45,7.78,7.92,-26.05,-2.32)
+    b("Precast masonry",-34,-12.7,0,7.85,-26,-2.4)
+    b("Limestone trim",-34.05,-12.65,7.78,7.92,-26.05,-2.32)
+    b("Precast masonry",-12.7,-7.5,0,7.70,-26,-7.1)
+    b("Limestone trim",-12.7,-7.47,7.66,7.78,-26.02,-7.04)
+    for x in [-12.3,-11.1,-9.9]:
+        b("Bronze aluminium",x,x+1.16,0,3.60,-7.09,-7.065)
+        m.face("Reflected courtyard",[(x+.05,.10,-7.045),(x+1.1,.10,-7.045),
+                                    (x+1.1,3.53,-7.045),(x+.05,3.53,-7.045)],
+               [(x/12,0),((x+1.1)/12,0),((x+1.1)/12,.8),(x/12,.8)])
     for row in range(2,30):
         if row%3: continue
         mat="Oxide red" if row>14 else "Silver tile"
         for col in range(8):
             x=-34+(col*3.93+(row%4)*1.18)%27
-            if x+2.7>-7.62: continue
+            if x+2.7>-12.82: continue
             b(mat,x,x+2.67,row*.25,row*.25+.17,-2.4,-2.34)
     # Gallery and academic bars rise away from the canal.
     for x0,x1,y1,z0,z1 in [(-35,-12.0,10.6,-46,-35.4),(5,47,11,-56,-35.4),
@@ -242,10 +281,23 @@ def exterior(m):
     b("Canopy",-7.25,47.85,6.94,7.11,-11.45,-1.53)
     # Environmental marker along the pool, just beyond the left edge of the entry.
     b("Pool granite",-17.4,-9.2,-.14,.02,-1.44,-.56)
-    m.letters("ZJUMAA",-13.25,.034,-.67,2.05,"Silver tile",.085,.86)
+    pool_sculpture(m)
     b("Garden soil",-34,-15,-.035,.035,-2.34,-.89)
+    b("Garden soil",-12.7,-7.6,-.035,.035,-7.05,-2.02)
+    for z,xmin,xmax,maxh in [(-1.85,-34,-15,.35),(-4.15,-12.6,-7.7,1.12),
+                              (-5.56,-12.6,-7.7,1.64)]:
+        offset=xmin
+        while offset<xmax:
+            height=maxh*RAND.uniform(.71,1.12)
+            reach=height*RAND.uniform(.83,1.13)
+            for angle in [-.58,.25,.88]:
+                dx,dz=reach*cos(angle),reach*sin(angle)
+                m.face("Garden planting",[(offset-dx,0,z-dz),(offset+dx,0,z+dz),
+                       (offset+dx,height,z+dz),(offset-dx,height,z-dz)],
+                       [(0,0),(1,0),(1,1),(0,1)])
+            offset+=reach*.92
     pine(m,-18.8,-1.6,8.2)
-    for x,z,h in [(-29,-1.5,5.9),(38,2,6.6),(50,5,7.2),
+    for x,z,h in [(-10.5,-5.35,6.7),(-29,-1.5,5.9),(38,2,6.6),(50,5,7.2),
                   (-34.6,4.2,5.8),(-39,8,8.2),(52,13,9.3)]:
         tree(m,x,z,h)
 

@@ -43,7 +43,7 @@ def masonry():
         while x < w:
             length = rng.choice([144,216,288,360])
             k = rng.choice([-8,-4,-2,0,3,6,10])
-            rgb = (156+k,152+k,143+k)
+            rgb = (165+k,158+k,147+k)
             draw.rectangle((x,y,x+length-1,y+31), fill=rgb)
             draw.line((x,y,x+length-1,y),fill=(103+k,102+k,95+k), width=2)
             draw.line((x,y+2,x+length-1,y+2),fill=(167+k,164+k,155+k))
@@ -58,7 +58,7 @@ def masonry():
     u=xx/96
     height=(h-yy)/96
     shadow=1-.18*np.exp(-height*.96)-.17*np.exp(-np.abs(height-6.15)*1.3)
-    inside=base*shadow[:,:,None]*[.86,.85,.82]
+    inside=base*shadow[:,:,None]*[.88,.87,.84]
     save_rgb("inner-wall.jpg",inside)
     def edge(t):
         a=np.clip(t,0,1)
@@ -82,7 +82,7 @@ def floor():
     local=tile[(yp//32).astype(int),(xp//48).astype(int)]
     joint=(np.minimum(xp%48,48-xp%48)<.75)|(np.minimum(yp%32,32-yp%32)<.75)
     base=local+noise((n,n),21)*2.0-joint*12
-    rgb=np.stack([104+base,106+base,102+base],axis=-1)
+    rgb=np.stack([111+base,109+base,102+base],axis=-1)
     def edge(v):
         t=np.clip(v,0,1)
         return t*t*(3-2*t)
@@ -118,6 +118,19 @@ def leaf_spray():
     green=intensity[:,:,None]*[91,106,64]
     pixels=np.dstack([green,alpha*255]).clip(0,255).astype("uint8")
     Image.fromarray(pixels).save(OUT/"foliage.png", optimize=True)
+
+
+def planting():
+    # The planted strip outside the brick-and-glass corner, from our own survey.
+    src=ImageOps.exif_transpose(Image.open(PHOTOS/"IMG_5051.jpg")).convert("RGB")
+    w,h=src.size
+    patch=np.asarray(src.crop((w*.43,h*.54,w*.97,h*.82)).resize((384,240)),dtype=float)
+    r,g,b=patch.transpose(2,0,1)
+    yy,xx=np.indices(r.shape)
+    edge=np.clip((1-((xx-192)/194)**2-((yy-195)/198)**2)*8,0,1)
+    alpha=np.clip((g-b-3)/18,0,1)*np.clip((g-r+9)/15,0,1)*edge
+    rgba=np.dstack([patch*[.81,.83,.77],255*alpha])
+    Image.fromarray(rgba.clip(0,255).astype("uint8")).save(OUT/"garden.png",optimize=True)
 
 
 def pine_spray():
@@ -187,6 +200,7 @@ if __name__=="__main__":
     paving()
     floor()
     leaf_spray()
+    planting()
     pine_spray()
     reflected_garden()
     signage()

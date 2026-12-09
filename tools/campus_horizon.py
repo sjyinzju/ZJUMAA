@@ -1,4 +1,4 @@
-"""Prepare a distant garden and sky from two project field photographs."""
+"""Place the photographed campus garden beneath a clear daytime sky."""
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
@@ -9,17 +9,8 @@ out = root / "public/models/campus-horizon.jpg"
 w, h = 2048, 1024
 y, x = np.indices((h, w))
 lat = (h/2 - y) / h * np.pi
-height = np.clip(np.sin(lat) / .8, 0, 1)[..., None]
-sky = np.array([213, 219, 215]) * (1-height) + np.array([111, 151, 186]) * height
-
-day = ImageOps.exif_transpose(Image.open(photos / "IMG_5008.jpg")).convert("RGB")
-day = day.crop((0, 0, day.width, int(day.height * .248))).resize((1024, 210))
-cloud = np.asarray(day, dtype=float)
-cloud_u = ((x / w * 2 + .07) % 1) * 2 - 1
-cloud_v = np.clip(1 - lat / .28, 0, 1)
-color = cloud[(cloud_v * 209).astype(int), (abs(cloud_u) * 1023).astype(int)]
-weight = (.31 * np.clip(lat/.09, 0, 1) * np.clip((.36-lat)/.14, 0, 1))[..., None]
-sky = sky*(1-weight) + color*weight
+height = np.power(np.clip(np.sin(lat) / .94, 0, 1), .67)[..., None]
+sky = np.array([176, 210, 231]) * (1-height) + np.array([57, 128, 189]) * height
 
 view = ImageOps.exif_transpose(Image.open(photos / "IMG_5291.jpg")).convert("RGB")
 # Three unobstructed panes above the horizontal safety band.

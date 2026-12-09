@@ -1,5 +1,6 @@
 import {
   Box3,
+  Frustum,
   Group,
   Matrix4,
   Mesh,
@@ -19,6 +20,7 @@ const water = {
     tDiffuse: { value: null },
     textureMatrix: { value: new Matrix4() },
     color: { value: null },
+    time: { value: 0 },
   },
   vertexShader: `
     uniform mat4 textureMatrix;
@@ -31,15 +33,18 @@ const water = {
     }`,
   fragmentShader: `
     uniform sampler2D tDiffuse;
+    uniform float time;
     varying vec4 projected;
     varying vec3 point;
     void main() {
       vec2 p = point.xz;
-      float swell = sin(p.x * 1.7 + p.y * 2.9 + 1.4 * sin(p.x * .41 - p.y * .72));
-      float phase = p.y * 12.1 + p.x * 3.2 + 2.1 * sin(p.x * .76 + p.y * .5);
+      float broad = dot(p, vec2(.64, 1.47)) - time * 1.22;
+      float swell = sin(broad + .72 * sin(dot(p, vec2(.41, -.62)) - time * .53));
+      float crossSwell = sin(dot(p, vec2(-1.45, .94)) - time * 1.53 + .35 * sin(broad));
+      float phase = p.y * 10.9 + p.x * 3.1 - time * 2.8 + 1.7 * crossSwell;
       float ripple = sin(phase) * (1. - smoothstep(.65, 3., fwidth(phase)));
       vec2 uv = projected.xy / projected.w;
-      uv += vec2(.0010 * swell + .00065 * ripple, .0019 * swell + .0027 * ripple);
+      uv += vec2(.00092 * crossSwell + .00048 * ripple, .00175 * swell + .00185 * ripple);
       vec3 reflected = texture2D(tDiffuse, uv).rgb * .58
         + texture2D(tDiffuse, uv + vec2(.0011, .0026)).rgb * .21
         + texture2D(tDiffuse, uv - vec2(.0011, .0026)).rgb * .21;
@@ -112,4 +117,15 @@ export function preparePool(renderer: WebGLRenderer, scene: Scene, camera: Persp
     new Group(),
   )
   pool.onBeforeRender = () => {}
+  const frustum = new Frustum()
+  const projection = new Matrix4()
+  const phase = (pool.material as ShaderMaterial).uniforms.time
+  return (seconds: number) => {
+    // Beyond the south hall a solid gallery bar separates the walk from the basin.
+    if (camera.position.z < -11.7) return false
+    frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    if (!frustum.intersectsBox(bounds)) return false
+    phase.value = seconds
+    return true
+  }
 }
