@@ -1,4 +1,4 @@
-"""Rebuild both bronze exhibits in an isolated scene of the open Blender.
+"""Rebuild each bronze exhibit in an isolated scene of the open Blender.
 
 python tools/bronze_textures.py .cache/bronze/maps
 python tools/run_blender_mcp.py tools/bronze_exhibits.py
@@ -48,7 +48,7 @@ def mesh(name,verts,faces,uvs,material,smooth):
     return obj
 
 
-def material(name, color, metal, rough, texture=None, normal=None):
+def material(name, color, metal, rough, texture=None, normal=None, repeat_scale=None):
     mat=bpy.data.materials.new(name);mat.use_nodes=True
     nt=mat.node_tree;shader=next(n for n in nt.nodes if n.type=="BSDF_PRINCIPLED")
     shader.inputs["Base Color"].default_value=(*color,1)
@@ -67,7 +67,21 @@ def material(name, color, metal, rough, texture=None, normal=None):
         n=nt.nodes.new("ShaderNodeNormalMap")
         nt.links.new(tex(normal,"Non-Color"),n.inputs["Color"])
         nt.links.new(n.outputs["Normal"],shader.inputs["Normal"])
+    if repeat_scale is not None:
+        mat["patina_uv_scale"]=repeat_scale
     return mat
+
+
+def cast_patina_uv(obj,scale):
+    # Map undecorated copper at the same grain density on a leg, a broad
+    # shoulder or a rim. The photographed friezes keep their registered UVs.
+    uv=obj.data.uv_layers.active.data
+    for face in obj.data.polygons:
+        axis=max(range(3),key=lambda j:abs(face.normal[j]))
+        axes=[(1,2),(0,2),(0,1)][axis]
+        for loop in face.loop_indices:
+            vertex=obj.data.vertices[obj.data.loops[loop].vertex_index].co
+            uv[loop].uv=(vertex[axes[0]]*scale,vertex[axes[1]]*scale)
 
 
 def profile(rows, samples):
@@ -224,12 +238,184 @@ def sword():
           (.0005,.05,.013),(.003,.046,.012)],copper)
     lathe("Sword · grip",[(-.187,.012,.011),(-.176,.014,.013),(-.045,.015,.014),
           (-.019,.0154,.014),(-.008,.017,.015)],grip)
+    collar=material("Sword · photographed collar surface",(.18,.12,.07),.48,.55,"sword-collar.jpg")
     for z in (-.096,-.057):
         lathe("Sword · collar",[(z-.006,.015,.014),(z-.004,.021,.020),(z-.002,.022,.020),
-              (z,.020,.019),(z+.002,.022,.020),(z+.005,.019,.018),(z+.006,.015,.014)],copper)
+              (z,.020,.019),(z+.002,.022,.020),(z+.005,.019,.018),(z+.006,.015,.014)],collar)
     lathe("Sword · disc pommel",[(-.199,.032,.028),(-.198,.038,.032),(-.194,.039,.034),
           (-.19,.038,.033),(-.184,.029,.025),(-.181,.018,.016)],copper)
     return Matrix.Scale(.67,4) @ Matrix.Rotation(radians(-38),4,"Y")
+
+
+def upright(name, levels, mat, sides=72, caps=True):
+    rings=[]
+    for z,rx,ry,cx,cy in levels:
+        rings.append([(cx+rx*cos(a),cy+ry*sin(a),z) for a in np.linspace(0,2*pi,sides,endpoint=False)])
+    return surface(name,rings,mat,caps=caps)
+
+
+def curved_path(points,steps=8):
+    pts=[Vector(p) for p in points]
+    path=[]
+    for i in range(len(pts)-1):
+        a,b,c,d=pts[max(0,i-1)],pts[i],pts[i+1],pts[min(len(pts)-1,i+2)]
+        for t in np.linspace(0,1,steps,endpoint=False):
+            path.append(.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*(t*t)+(-a+3*b-3*c+d)*(t*t*t)))
+    return path+[pts[-1]]
+
+
+def jue():
+    cast=material("Jue · excavation patina",(.13,.12,.08),.34,.68,"jue-cast.jpg","jue-cast-normal.jpg",3.8)
+    motif=material("Jue · surviving mask band",(.13,.12,.08),.49,.56,"jue-band.jpg","jue-band-normal.jpg")
+    interior=material("Jue · interior",(.055,.048,.036),.32,.72,"jue-cast.jpg",repeat_scale=3.8)
+    wear=material("Jue · rim highlights",(.17,.135,.077),.48,.54)
+    angles=np.linspace(0,2*pi,128,endpoint=False)
+    # The pouring lip is U-shaped; the opposite extension closes into a high narrow tail.
+    def perimeter(z,rx,ry,flare=0,inner=0):
+        points=[]
+        for a in angles:
+            c,s=cos(a),sin(a)
+            forward=max(0,c)**4;tail=max(0,-c)**2
+            x=c*(rx-inner)+flare*(.236*forward-.177*tail)
+            y=s*(ry-inner)*(1+.28*flare*forward+.32*flare*tail)
+            top=z+flare*(.081*forward+.094*tail+.022*abs(c)**2)
+            points.append((x,y,top))
+        return points
+    lower=[perimeter(.418,.156,.116),perimeter(.428,.199,.144),perimeter(.447,.218,.153),
+           perimeter(.482,.218,.15),perimeter(.505,.210,.146)]
+    surface("Jue · vessel base",lower,cast)
+    belt=[perimeter(z,rx,ry) for z,rx,ry in [(.501,.211,.147),(.513,.214,.148),
+          (.522,.205,.146),(.558,.198,.144),(.605,.197,.144),(.643,.200,.145),
+          (.666,.207,.149),(.677,.21,.151)]]
+    band=surface("Jue · mask frieze",belt,motif,caps=False)
+    for poly in band.data.polygons:
+        for i in poly.loop_indices:
+            uv=band.data.uv_layers.active.data[i].uv.copy()
+            band.data.uv_layers.active.data[i].uv=(uv.y,uv.x)
+    levels=[(.675,.208,.150,.0),(.686,.210,.151,.02),(.715,.211,.154,.09),
+            (.753,.218,.158,.22),(.782,.227,.168,.46),(.797,.239,.172,.74),(.805,.246,.173,1)]
+    lip=[perimeter(*row) for row in levels]
+    surface("Jue · asymmetric spout and tail",lip,cast,caps=False)
+    inner=[perimeter(z-.004,rx,ry,f,.008) for z,rx,ry,f in levels[::-1]]
+    inner+= [perimeter(.57,.188,.134,0),perimeter(.463,.157,.108,0),perimeter(.451,.003,.002,0)]
+    surface("Jue · open interior",inner,interior,caps=False)
+    surface("Jue · lip thickness",[lip[-1],inner[0]],wear,caps=False)
+    for h,rx,ry in [(.516,.212,.149),(.675,.21,.151)]:
+        rim=perimeter(h,rx,ry)
+        ring_path("Jue · cast string band",rim+[rim[0]],.0035,cast)
+    # A broad strap handle stands off the near flank; the hole remains open.
+    path=curved_path([(-.024,-.141,.774),(-.028,-.216,.745),(-.031,-.248,.663),
+                      (-.03,-.254,.605),(-.024,-.224,.54),(-.018,-.145,.49)])
+    rings=[]
+    for j,p in enumerate(path):
+        tangent=(path[min(len(path)-1,j+1)]-path[max(0,j-1)]).normalized()
+        cross=tangent.cross(Vector((1,0,0))).normalized()
+        rings.append([p+Vector((.028*cos(a),0,0))+cross*(.011*sin(a)) for a in np.linspace(0,2*pi,24,endpoint=False)])
+    surface("Jue · curved strap handle",rings,cast)
+    # Blade-shaped feet taper below a thicker triangular shoulder.
+    for a in [-pi/2,pi/6,5*pi/6]:
+        rings=[]
+        for z,r,w,t in [(0,.310,.006,.004),(.033,.301,.014,.009),(.17,.259,.028,.015),
+                        (.31,.216,.034,.02),(.412,.193,.048,.031),(.46,.183,.045,.028)]:
+            row=[]
+            for theta in np.linspace(0,2*pi,12,endpoint=False):
+                radius=r+t*cos(theta)
+                row.append((radius*cos(a)-w*sin(theta)*sin(a),radius*sin(a)+w*sin(theta)*cos(a),z))
+            rings.append(row)
+        surface("Jue · splayed foot",rings,cast)
+    for side in [-1,1]:
+        upright("Jue · mushroom pillar",[(z,rx,rx*.95,.095,side*.157)
+                for z,rx in [(.786,.019),(.818,.023),(.88,.018),(.902,.022),
+                             (.909,.047),(.919,.053),(.928,.047),(.939,.031),(.943,.008)]],cast,48)
+    return Matrix.Scale(.29,4) @ Matrix.Rotation(radians(-13),4,"Z")
+
+
+def chunyu():
+    bronze=material("Chunyu · brown-green bronze",(.10,.09,.071),.46,.55,"chunyu-cast.jpg","chunyu-cast-normal.jpg",1.5)
+    inner=material("Chunyu · internal bronze",(.048,.042,.031),.39,.74)
+    tiger=material("Chunyu · polished tiger",(.082,.065,.045),.57,.47,"tiger-bronze.jpg","chunyu-cast-normal.jpg",3.0)
+    lines=material("Chunyu · cast scroll margins",(.069,.055,.042),.58,.47)
+    dark=material("Chunyu · eye and mouth recess",(.028,.021,.016),.4,.54)
+    levels=[(0,.215,.177),(.011,.221,.181),(.04,.224,.183),(.15,.231,.19),
+            (.28,.25,.203),(.42,.276,.226),(.46,.301,.246),(.497,.35,.276),
+            (.537,.386,.305),(.582,.404,.319),(.62,.405,.319),(.661,.398,.315),
+            (.695,.376,.30),(.722,.344,.268),(.737,.318,.254),(.748,.314,.25),
+            (.764,.339,.274),(.779,.353,.286),(.79,.351,.285)]
+    def vessel(rows,mat,name,caps):
+        return upright(name,[(z,rx,ry,0,0) for z,rx,ry in rows],mat,112,caps)
+    zs=np.linspace(0,.79,95)
+    vessel([(z,rx,ry) for z,(rx,ry) in zip(zs,profile(levels,zs))],bronze,"Chunyu · shouldered resonance chamber",False)
+    vessel([(.697,.31,.233),(.64,.36,.278),(.5,.283,.219),(.08,.203,.164),
+            (.006,.202,.164),(0,.215,.177)],inner,"Chunyu · open base and hollow interior",False)
+    vessel([(.79,.351,.285),(.794,.345,.280),(.79,.327,.267),(.781,.318,.256),
+            (.765,.301,.24),(.757,.273,.219),(.755,.235,.193),(.755,.008,.006)],
+            bronze,"Chunyu · shallow concave crown",True)
+    # The reference's tiger faces right, with a low concave spine, raised head
+    # and pronounced haunches straddling a clear opening over the metal disk.
+    xloft("Tiger · arched torso and face",[
+        (-.162,.018,.849,.887),(-.144,.043,.824,.918),(-.115,.061,.827,.936),
+        (-.073,.055,.824,.925),(-.028,.050,.822,.905),(.03,.050,.82,.897),
+        (.08,.055,.827,.910),(.109,.061,.845,.943),(.130,.063,.880,.979),
+        (.153,.065,.912,1.009),(.182,.065,.932,1.015),(.205,.059,.947,1.012),
+        (.226,.048,.949,1.004),(.237,.034,.952,.983)],tiger,65,40)
+    for side in [-1,1]:
+        for x,hind in [(-.103,True),(.101,False)]:
+            shift=-.012 if hind else .016
+            upright("Tiger · squat paw and leg",[(z,rx,ry,x+dx,side*cy)
+                for z,rx,ry,dx,cy in [(.756,.039,.020,shift,.041),(.765,.042,.022,shift,.04),
+                (.782,.026,.018,0,.038),(.798,.022,.018,.006,.035),(.815,.03,.021,.002,.037),
+                (.838,.039,.027,-.009 if hind else 0,.038),(.867,.046,.03,-.009 if hind else .008,.035),
+                (.89,.029,.021,0,.029)]],tiger,32)
+        y=side*.054
+        for x,z,sx,sz in [(-.112,.878,.031,.030),(.112,.892,.026,.034),(.17,.977,.022,.019)]:
+            path=[(x+sx*cos(a),y-.002*side*sin(a),z+sz*sin(a)) for a in np.linspace(-.22*pi,1.49*pi,30)]
+            ring_path("Tiger · cast scroll",path,.0045,lines)
+        upright("Tiger · ear",[(z,r,r*.68,.155,side*.04) for z,r in
+                [(.985,.019),(1.003,.018),(1.015,.011),(1.018,.004)]],tiger,24)
+        upright("Tiger · eye",[(z,r,r*.63,.203,side*.052) for z,r in
+                [(.981,.006),(.985,.008),(.989,.004)]],lines,20)
+        ring_path("Tiger · mouth line",curved_path([(.203,side*.041,.957),(.214,side*.041,.966),
+            (.229,side*.03,.965),(.236,side*.015,.954)]),.003,dark)
+        ring_path("Tiger · lower jaw",curved_path([(.175,side*.042,.947),(.191,side*.044,.93),
+            (.209,side*.041,.926),(.224,side*.031,.936)]),.008,tiger)
+        ring_path("Tiger · half-round brow",curved_path([(.187,side*.052,.985),(.197,side*.061,.994),
+            (.21,side*.053,.988)]),.0045,lines)
+    tail=curved_path([(-.142,.004,.906),(-.17,.003,.928),(-.194,0,.93),
+        (-.217,0,.915),(-.24,0,.877),(-.262,0,.831),(-.287,0,.812),
+        (-.309,0,.821),(-.314,0,.843),(-.30,0,.855),(-.291,0,.847),(-.295,0,.838)],9)
+    ring_path("Tiger · upcurled tail",tail,.010,tiger)
+    return Matrix.Scale(.49,4) @ Matrix.Rotation(radians(-8),4,"Z")
+
+
+def ge():
+    obverse=material("Ge · photographed obverse",(.112,.101,.065),.34,.59,"ge-face.jpg","ge-face-normal.jpg")
+    reverse=material("Ge · neutral reverse",(.125,.117,.089),.32,.65,"bronze.jpg",repeat_scale=7.0)
+    # A low-relief exhibition image from IMG_5948, with free edges and an
+    # undecorated reverse. The modern perspex arm is cropped out of the colour map.
+    rows=[(93,199,201),(110,187,215),(132,174,232),(160,166,246),(191,160,254),
+        (231,159,263),(280,162,269),(338,171,278),(386,180,285),(433,190,298),
+        (467,198,316),(492,203,335),(514,207,362),(526,210,398),(536,211,449),
+        (545,213,513),(553,215,566),(570,217,568),(588,220,566),(611,222,565),
+        (624,226,561),(629,239,353),(655,242,351),(720,243,353),(812,242,352),
+        (848,240,350),(862,246,345),(870,261,333)]
+    for side,mat in [(-1,obverse),(1,reverse)]:
+        verts=[];faces=[];uvs=[]
+        fractions=[0,.09,.35,.48,.61,.91,1]
+        for x,top,bottom in rows:
+            for f in fractions:
+                py=top+(bottom-top)*f
+                y=.003+.006*(1-abs(f-.47)*1.85)
+                verts.append(((x-480)/1820,side*y,(570-py)/1820))
+        k=len(fractions)
+        for row in range(len(rows)-1):
+            for j in range(k-1):
+                i=row*k+j
+                face=(i,i+1,i+k+1,i+k)
+                if side==1:face=face[::-1]
+                uv=[((verts[idx][0]*1820+480-88)/790,1-(570-verts[idx][2]*1820-150)/426) for idx in face]
+                faces.append(face);uvs.append(uv)
+        mesh("Ge · obverse relief" if side<0 else "Ge · reverse relief",verts,faces,uvs,mat,True)
+    return Matrix.Rotation(radians(-7),4,"Y")
 
 
 def build(key,builder):
@@ -243,6 +429,8 @@ def build(key,builder):
         with bpy.context.temp_override(window=window,scene=scene,view_layer=scene.view_layers[0]):
             transform=builder()
             for obj in scene.objects:
+                scale=obj.data.materials[0].get("patina_uv_scale")
+                if scale: cast_patina_uv(obj,scale)
                 obj.data.transform(transform)
             low=min(v.co.z for obj in scene.objects for v in obj.data.vertices)
             for obj in scene.objects:
@@ -263,3 +451,6 @@ if __name__=="__main__":
     SOURCE.mkdir(exist_ok=True);PUBLIC.mkdir(parents=True,exist_ok=True)
     build("goose",goose)
     build("sword",sword)
+    build("jue",jue)
+    build("chunyu",chunyu)
+    build("ge",ge)

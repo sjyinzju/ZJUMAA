@@ -120,9 +120,14 @@ def body_maps():
             draw.arc((x,y-6,x+38,y+32),0,180,fill=72,width=3)
             draw.arc((x+1,y-8,x+37,y+29),0,180,fill=158,width=2)
     n=np.asarray(neck,dtype=float)
-    img=np.asarray(stonegrain(neck.size),dtype=float)+(n-123)[:,:,None]*.36
+    # The neck and hatch retain the small scalloped upper edges visible on IMG_5919.
+    real=photo("5919",2300).crop((1188,505,1432,648))
+    high=np.asarray(real,dtype=float)-np.asarray(real.filter(ImageFilter.GaussianBlur(7)),float)
+    detail=np.tile(high,(4,4,1))[:512,:768]
+    img=np.asarray(stonegrain(neck.size),dtype=float)+(n-123)[:,:,None]*.53+detail*.48
     Image.fromarray(np.uint8(np.clip(img+[18,13,3],0,255))).save(OUT/"neck.jpg",quality=90)
-    normals(neck.filter(ImageFilter.GaussianBlur(.8)),4.5).save(OUT/"neck-normal.jpg",quality=92)
+    relief=Image.fromarray(np.uint8(np.clip(n+detail.mean(axis=2)*.7,0,255)))
+    normals(relief.filter(ImageFilter.GaussianBlur(.6)),4.5).save(OUT/"neck-normal.jpg",quality=92)
 
 
 def sword_map():
@@ -156,7 +161,7 @@ def sword_map():
         for k in range(36):
             mix=(36-k)/72
             data[edge+k]=(1-mix)*data[edge+k]+mix*data[edge-1-k]
-    rgb=Image.fromarray(np.uint8(np.clip(data,0,255)))
+    rgb=Image.fromarray(np.uint8(np.clip(data,0,255))).filter(ImageFilter.UnsharpMask(1.8,85,3))
     rgb.save(OUT/"sword-face.jpg",quality=93)
     grey=ImageOps.grayscale(rgb)
     hi=np.asarray(grey,dtype=float)-np.asarray(grey.filter(ImageFilter.GaussianBlur(4)),float)+128
@@ -167,9 +172,91 @@ def sword_map():
     for j in range(3):
         sheet.paste(ImageOps.flip(back) if j%2 else back,(0,j*720))
     sheet.save(OUT/"sword-reverse.jpg",quality=89)
+    fittings=base.crop((502,1204,684,1300))
+    fittings.resize((256,128)).save(OUT/"sword-collar.jpg",quality=92)
+
+
+def surface_detail(im,name,contrast=.65):
+    gray=ImageOps.grayscale(im)
+    grain=np.asarray(gray,float)-np.asarray(gray.filter(ImageFilter.GaussianBlur(6)),float)
+    height=Image.fromarray(np.uint8(np.clip(128+grain*contrast,0,255)))
+    normals(height.filter(ImageFilter.GaussianBlur(.65)),2.6).save(OUT/(name+"-normal.jpg"),quality=91)
+    im.save(OUT/(name+".jpg"),quality=94)
+
+
+def vessel_maps():
+    # This is the straight-walled jue. The swelling vessel in 5932/5935 has a
+    # different lip, boss and pillar cap. Its decoration is kept off this object.
+    source=photo("5938",2080)
+    original=source.crop((1230,1750,1590,2010)).resize((320,230))
+    arr=np.asarray(original,float)
+    broad=np.asarray(original.filter(ImageFilter.GaussianBlur(17)),float)
+    plain=Image.fromarray(np.uint8(np.clip((arr-broad)*.74+(broad-broad.mean(axis=(0,1)))*.29+[86,78,62],0,255)))
+    tile=Image.new("RGB",(640,460))
+    for x in range(2):
+        for y in range(2):
+            p=ImageOps.mirror(plain) if x else plain
+            tile.paste(ImageOps.flip(p) if y else p,(320*x,230*y))
+    surface_detail(tile,"jue-cast",.83)
+    band=source.crop((1232,1388,1576,1722)).resize((440,386))
+    belt=Image.new("RGB",(1760,386))
+    for k in range(4): belt.paste(ImageOps.mirror(band) if k%2 else band,(440*k,0))
+    surface_detail(belt.filter(ImageFilter.UnsharpMask(3,145,3)),"jue-band",.98)
+
+    ref=Image.open(ROOT/"source/chunyu-reference.jpg").convert("RGB")
+    # Work from the lower wall, beyond the shoulder highlight and the display plinth.
+    patch=ref.crop((525,967,826,1195)).resize((480,384))
+    c=np.asarray(patch,float)
+    broad=np.asarray(patch.filter(ImageFilter.GaussianBlur(20)),float)
+    c=(c-broad)*.88+(broad-broad.mean(axis=(0,1)))*.27+[64,60,52]
+    shoulder=ref.crop((487,800,798,872)).resize(patch.size)
+    fine=np.asarray(shoulder,float)-np.asarray(shoulder.filter(ImageFilter.GaussianBlur(2.3)),float)
+    c+=fine*.60
+    grain=Image.fromarray(np.uint8(np.clip(c,0,255)))
+    tile=Image.new("RGB",(960,768))
+    for x in range(2):
+        for y in range(2):
+            p=ImageOps.mirror(grain) if x else grain
+            tile.paste(ImageOps.flip(p) if y else p,(480*x,384*y))
+    surface_detail(tile,"chunyu-cast",.95)
+    tiger=np.asarray(tile,float)*[.64,.62,.595]
+    Image.fromarray(np.uint8(np.clip(tiger,0,255))).save(OUT/"tiger-bronze.jpg",quality=92)
+
+    # The published face is an image-derived relief. The clear museum arm in
+    # front of the bronze is replaced with undecorated colour from its neighbour.
+    ge=photo("5948",1900)
+    original=np.asarray(ge,dtype=float)
+    restored=original.copy()
+    # Match each scan to neighbouring metal at the same relative height on the
+    # face. The separate lower zone carries only unmarked bronze from the drop.
+    ys=np.arange(original.shape[0])*.5
+    for ix in range(1140,1508):
+        x=ix*.5
+        alpha=min(1,max(0,(x-570)/25),max(0,(754-x)/25))
+        f=min(1,max(0,(x-575)/168))
+        top=np.interp(x,[570,620,690,754],[217,226,238,243])
+        bottom=np.interp(x,[570,610,690,754],[311,326,348,353])
+        depth=np.clip((ys-top)/(bottom-top),0,1)
+        dx=5*np.sin((x-580)*.13)+2*np.sin((x-580)*.47)
+        left=original[np.uint16(2*(184+depth*105)),int((420+dx)*2)]
+        right=original[np.uint16(2*(246+depth*96)),int((776+dx)*2)]
+        face=(1-f)*left+f*right
+        foot=original[np.uint16(np.clip(ys*2,632,1127)),int((565+dx)*2)]
+        weight=np.clip((ys-bottom+4)/26,0,1)[:,None]
+        patch=face*(1-weight)+foot*weight
+        restored[:,ix]=original[:,ix]*(1-alpha)+patch*alpha
+    ge=Image.fromarray(np.uint8(np.clip(restored,0,255)))
+    ge=ge.crop((176,300,1756,1152))
+    # Pull back glare on the wide facet but retain the photographed dark strokes.
+    c=np.asarray(ge,float)
+    lum=np.asarray(ImageOps.grayscale(ge),float)
+    weight=np.clip((lum-88)/112,0,.84)
+    ge=Image.fromarray(np.uint8(np.clip(c*(1-.37*weight[:,:,None]),0,255)))
+    surface_detail(ge,"ge-face",.7)
 
 
 if __name__=="__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     body_maps()
     sword_map()
+    vessel_maps()
