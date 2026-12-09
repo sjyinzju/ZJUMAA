@@ -110,10 +110,23 @@ def bake():
         median=max(np.median(sample),30)
         small=Image.fromarray(gray.clip(0,255).astype('uint8')).resize((max(8,w//40),max(8,h//40))).filter(ImageFilter.GaussianBlur(2))
         broad=np.asarray(small.resize((w,h),Image.Resampling.BICUBIC),dtype=np.float32)
-        tone=143+(gray-broad)*.94+(broad-median)*.40
+        # The small obverse shard was in deep exhibit shadow. Recover the visible
+        # strokes from its own exposure before bringing all faces into the same light.
+        if key=="front":
+            gain=np.clip(122/max(16,np.median(sample)),1,4.2)
+        elif key in ("left","right"):
+            gain=np.clip(122/max(16,np.median(sample)),1,1.6)
+        else:
+            gain=1
+        tone=143+gain*((gray-broad)*.94+(broad-median)*.36)
+        if key in ("left","right"):
+            # The showcase spotlight struck the top lip almost head-on. The
+            # real-time light supplies that highlight as the viewer turns the stone.
+            f=np.clip((np.arange(h)/h-.009)/.115,0,1)[:,None]
+            tone=143+(.22+.78*f*f*(3-2*f))*(tone-143)
         colour=tone[:,:,None]*np.array([1.035,1,.94])+.15*(rgb-gray[:,:,None])
         atlas.paste(Image.fromarray(colour.clip(0,255).astype('uint8')),rect[:2])
-        detail=ndimage.gaussian_filter(gray,1.05)
+        detail=ndimage.gaussian_filter(gray,1.05)*gain
         dy,dx=np.gradient(detail/255)
         v=np.stack((-.94*dx,.94*dy,np.ones_like(dx)),axis=-1)
         v/=np.linalg.norm(v,axis=-1,keepdims=True)
@@ -131,15 +144,16 @@ def resample(points,n):
 def to_world(point,back,chip):
     x,y=point
     if chip:
-        return ((-.441+(246-x)*.0036, (646-y)*.00237) if back
-                else (-.499+(x-58)*.0021, (674-y)*.0021))
+        # The oblique reverse photo foreshortens the width and shears the base.
+        return ((-.198-(x-212)*.00411, (644-y)*.00258+.00082*(x-211)) if back
+                else (-.475+(x-62)*.00259, (674-y)*.00243))
     return (((459.5-x)*1.16/470, (593-y)*1.33/554) if back
             else ((x-481)*1.16/520,(609-y)*1.33/595))
 
-def build_piece(piece,name,scene,material):
+def build_piece(piece,name,scene,material,exposed=None):
     import bpy
     import numpy as np
-    from mathutils import Vector, geometry
+    from mathutils import Vector, geometry, noise
     chip=piece is CHIP
     loops=[[],[]]; edges=[]
     for side,front,back in piece:
@@ -149,15 +163,23 @@ def build_piece(piece,name,scene,material):
             loops[i].extend(resample(pts,n))
         edges.extend([side]*n)
     world=[np.array([to_world(p,b,chip) for p in loop]) for b,loop in enumerate(loops)]
+    if chip:
+        # Photos 02 and 04 show separate protruding inscribed surfaces on opposite
+        # sides of the black exhibit support. Only model the shallow visible shards.
+        edge=world[exposed]
+        world[1-exposed]=edge.mean(axis=0)+(edge-edge.mean(axis=0))*.85
     verts=[]; faces=[]; uvs=[]
     def addface(idx,uvs_):
         faces.append(idx);uvs.append(uvs_)
     def depth(x,z,b):
         contour=.0032*sin(x*16+z*7)+.002*cos(z*18-x*9)+.0015*sin(x*53+z*13)
+        if chip:
+            sign=1 if exposed else -1
+            return sign*(.18 if b==exposed else .148)+contour
         if not b and not chip:
             # The small deep spall and ridged break on the obverse.
             contour+=.013*np.exp(-((x-.012)/.030)**2-((z-.928)/.040)**2)
-        return (.17 if b else -.17)+contour
+        return (.18 if b else -.18)+contour
     rims=[]
     for b in (0,1):
         coords=world[b]; count=len(coords)
@@ -172,10 +194,14 @@ def build_piece(piece,name,scene,material):
         idx0=len(verts); rim=[None]*count; vertex_uv=[]
         img=(("front","03") if chip else ("05","06"))[b]
         # Convert planar coordinates back to their registered photo UVs.
-        base=to_world((0,0),b,chip); step=to_world((1,1),b,chip)
+        base=np.array(to_world((0,0),b,chip))
+        inverse=np.linalg.inv(np.column_stack((to_world((1,0),b,chip)-base,to_world((0,1),b,chip)-base)))
         for j,(x,z) in enumerate(ps):
             verts.append((x,depth(x,z,b),z))
-            vertex_uv.append(uv(img,((x-base[0])/(step[0]-base[0]),(z-base[1])/(step[1]-base[1]))))
+            if chip and b!=exposed:
+                vertex_uv.append(uv("grain",(523+81*abs((x/.18)%2-1),40+72*abs((z/.16)%2-1))))
+            else:
+                vertex_uv.append(uv(img,inverse@(np.array((x,z))-base)))
             for old in ids[j]:
                 if old<count: rim[old]=idx0+j
         for f in fs:
@@ -192,24 +218,42 @@ def build_piece(piece,name,scene,material):
             tangent=world[0][(j+1)%count]-world[0][(j-1)%count]
             # Broad roughness depth follows the rupture edges and decays towards the inscription beds.
             normal=np.array([-tangent[1],tangent[0]])/max(.00001,np.linalg.norm(tangent))
-            wave=.55*sin(31*x+38*z+14*s)+.29*sin(67*z-23*s)+.16*cos(111*x+43*s)
-            amount=(.010 if side in ("base","fracture") else .0035)*sin(np.pi*s)*wave
+            # Broken stone has irregular steps; the original two outer edges are dressed.
+            p=Vector((x*15,z*17,s*5))
+            coarse=noise.noise_vector(p)[0]
+            fine=noise.noise_vector(2.8*p)[1]
+            amplitude=.010 if chip else .018
+            amount=(amplitude if side in ("base","fracture") else .0025)*sin(np.pi*s)*(.78*coarse+.22*fine)
+            bevel=.0045 if side in ("left","right","top") and not chip else .0015
+            amount+=bevel*min(1,s/.028,(1-s)/.028)
             x,z=np.array([x,z])+normal*amount
             ring.append(len(verts)); verts.append((x,depth(x,z,0)*(1-s)+depth(x,z,1)*s,z))
         rings.append(ring)
     rings.append(rims[1])
+    outer="left" if piece is STRIP else "right"
+    side_vertices=[j for j,tag in enumerate(edges) if tag==outer]
+    if side_vertices:
+        side_foot=[min(coords[side_vertices,1]) for coords in world]
+        cap=[max(coords[:,1]) for coords in world]
+    # Recorded inner silhouette on each side photograph. Its edges run obliquely
+    # across the image. Map by physical elevation through the entire rounded shoulder.
+    border=([(72,178,362),(94,168,376),(153,164,382),(300,161,381),(463,159,379),
+             (598,155,377),(693,154,372),(722,155,363)] if outer=="left" else
+            [(120,193,320),(149,191,328),(196,189,337),(265,188,340),(318,187,341),
+             (408,185,337),(464,185,341),(513,185,343),(601,183,344),(682,183,342),
+             (706,183,331),(730,185,308)])
+    rows,left_bound,right_bound=np.array(border).T
     def edge_uv(side,s,idx,j):
         x,_,z=verts[idx]
         if side in ("right","left"):
-            profile=world[0][:,1]*(1-s)+world[1][:,1]*s
-            outer=[k for k,tag in enumerate(edges) if tag==side]
-            v=(z-profile[outer].min())/max(.01,np.ptp(profile[outer]))
             t=s if side=="right" else 1-s
-            # Side photos are slightly oblique; bilinear inner corners remove the background.
-            corners=((185,708),(327,706),(318,133),(195,138)) if side=="right" else ((157,712),(366,695),(369,89),(174,87))
-            a,b,c,d=np.array(corners)
-            v=np.clip(v,0,1)
-            return uv(side,(a*(1-t)+b*t)*(1-v)+(d*(1-t)+c*t)*v)
+            foot=side_foot[0]*(1-s)+side_foot[1]*s
+            height=cap[0]*(1-s)+cap[1]*s
+            v=np.clip((z-foot)/(height-foot),0,1)
+            bottom=(719-22*t if side=="left" else 719+12*sin(np.pi*t)-14*t)
+            py=bottom+(rows[0]-bottom)*v
+            left=np.interp(py,rows,left_bound);right=np.interp(py,rows,right_bound)
+            return uv(side,(left+(right-left)*t,py))
         # Sample a quiet patch of the actual limestone for the unlettered break surfaces.
         # Arc length and through-thickness are independent coordinates. A mirrored patch
         # keeps a similar grain scale on horizontal, vertical and recessed break faces.
@@ -219,6 +263,11 @@ def build_piece(piece,name,scene,material):
     for i,(row,nxt) in enumerate(zip(rings,rings[1:])):
         for j,side in enumerate(edges):
             k=(j+1)%count; inds=(row[j],row[k],nxt[k],nxt[j])
+            # The sloping segment between the cap and the leg is also visible from
+            # the side. A hard change of image here used to cut across the shoulder.
+            shoulder_x=(world[0][j,0]+world[0][k,0])*.5
+            if side=="top" and ((piece is MAIN and shoulder_x>.34) or (piece is STRIP and shoulder_x<-.49)):
+                side=outer
             addface(inds,[edge_uv(side,s,ind,col) for s,ind,col in zip((s_values[i],s_values[i],s_values[i+1],s_values[i+1]),inds,(j,k,k,j))])
     mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update()
     mesh.materials.append(material);layer=mesh.uv_layers.new(name="Photographic registration")
@@ -253,9 +302,12 @@ def build():
             else:
                 bump=nodes.new("ShaderNodeNormalMap");bump.inputs["Strength"].default_value=.65
                 links.new(node.outputs["Color"],bump.inputs["Color"]);links.new(bump.outputs["Normal"],shader.inputs["Normal"])
-        for piece,name in [(MAIN,"西亭记 · 主残石"),(STRIP,"西亭记 · 侧残石"),(CHIP,"西亭记 · 下部残片")]:
-            obj=build_piece(piece,name,scene,mat);obj["credits"]=ATTR
+        for piece,name,exposed in [(MAIN,"西亭记 · 主残石",None),(STRIP,"西亭记 · 侧残石",None),
+                                   (CHIP,"西亭记 · 碑阳下残片",0),(CHIP,"西亭记 · 碑阴下残片",1)]:
+            obj=build_piece(piece,name,scene,mat,exposed);obj["credits"]=ATTR
             obj["source_files"]=["https://commons.wikimedia.org/wiki/File:"+s.replace(" ","_") for s in FILES.values()]
+            if exposed is not None:
+                obj["mount_reference"]="https://commons.wikimedia.org/wiki/File:Western_Pavilion_Chronicle_Stele,_2019-09-21_"+("04" if exposed==0 else "02")+".jpg"
         bpy.data.libraries.write(str(SOURCE/"stele.blend"),{scene},compress=True)
         bpy.ops.export_scene.gltf(filepath=str(PUBLIC/"stele.glb"),export_format="GLB",use_active_scene=True,
             export_animations=False,export_extras=True,export_cameras=False,export_lights=False,export_copyright=ATTR)

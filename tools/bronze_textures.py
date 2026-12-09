@@ -21,7 +21,8 @@ def stonegrain(size):
     original = photo("5924", 2300).crop((895, 780, 1335, 996))
     # Remove broad directional light before repeating. Mirror borders to hide tiling seams.
     avg = np.asarray(original.filter(ImageFilter.GaussianBlur(26)), dtype=float)
-    arr = (np.asarray(original, dtype=float) - avg)*.60 + [87, 81, 63]
+    broad = np.asarray(original.filter(ImageFilter.GaussianBlur(89)),dtype=float)
+    arr = (np.asarray(original, dtype=float)-avg)*.70+(avg-broad)*.72+[88,81,62]
     tile = Image.fromarray(np.uint8(np.clip(arr, 0, 255)))
     sheet = Image.new("RGB", size)
     for j, y in enumerate(range(0, size[1], tile.height)):
@@ -86,23 +87,27 @@ def body_maps():
     dorsal=np.exp(-((v-.5)/.23)**4)
     cast=(height-122)*.78
     arr+=np.stack((dorsal*19+cast,dorsal*14+cast,dorsal*4+cast),-1)
-    # Use the actual chased wing and terminal scale frieze from the near-rear
-    # photograph. Each control pair follows the two borders of that band.
-    wing=np.asarray(photo("5925",2300),dtype=float)
+    # The lateral view keeps the fine hatching and the tail scales in one
+    # focus plane. Keep their spacing and remove the broad gallery reflection.
+    wing=photo("5924",3000).crop((900,420,2790,1020))
+    pixels=np.asarray(wing,dtype=np.float32)
+    broad=np.asarray(wing.filter(ImageFilter.GaussianBlur(20)),dtype=np.float32)
+    wing=np.clip(109+(pixels-broad)*.94+(broad-125)*.26+[10,5,-9],0,255)
     marks=[0,.12,.29,.5,.68,.82,1]
-    inner=[(473,169),(467,217),(503,268),(591,303),(738,331),(870,354),(1028,351)]
-    outer=[(421,194),(373,258),(377,333),(470,397),(628,439),(769,465),(1028,391)]
+    inner=[(374,172),(388,190),(455,209),(536,225),(635,251),(737,270),(904,279)]
+    outer=[(334,213),(356,240),(446,265),(544,286),(625,318),(733,294),(904,285)]
     m=np.clip((u-.115)/.875,0,1)
     spread=np.sin(np.pi*m)**.60
-    inner_v=.048+.054*m+.024*spread
-    outer_v=inner_v+.023+.119*spread
+    inner_v=.055+.040*m+.017*spread
+    outer_v=inner_v+.024+.119*spread
     across=(np.abs(v-.5)-inner_v)/(outer_v-inner_v)
     s=np.clip(across,0,1)
     axes=list(zip(*inner));far=list(zip(*outer))
-    xx=np.uint16(2*((1-s)*np.interp(m,marks,axes[0])+s*np.interp(m,marks,far[0])))
-    yy=np.uint16(2*((1-s)*np.interp(m,marks,axes[1])+s*np.interp(m,marks,far[1])))
-    band=wing[yy,xx]*[.89,.90,.84]
+    xx=np.uint16(3*((1-s)*np.interp(m,marks,axes[0])+s*np.interp(m,marks,far[0]))-900)
+    yy=np.uint16(3*((1-s)*np.interp(m,marks,axes[1])+s*np.interp(m,marks,far[1]))-420)
+    band=wing[yy,xx]*[.92,.91,.87]
     alpha=np.clip(20*np.minimum(across,1-across),0,1)*np.clip(34*np.minimum(m,1-m),0,1)
+    alpha*=.46+.54*np.clip(m/.36,0,1)
     arr=arr*(1-alpha[:,:,None])+band*alpha[:,:,None]
     color=Image.fromarray(np.uint8(np.clip(arr,0,255)))
     color.save(OUT/"body.jpg",quality=91)
@@ -136,73 +141,197 @@ def sword_map():
     top=photo("5914",1266)
     mid=photo("5913_",1266)
     base=photo("5912",1266)
-    w,h=320,2048
-    data=np.zeros((h,w,3))
-    def scan(img, y, left, right):
-        return np.asarray(img.crop((left*2,y*2,right*2,y*2+2)).resize((w,1)),float)[0]
-    for row in range(h):
-        t=row/(h-1)
-        if t<.37:
-            f=t/.37
-            y=100+f*805
-            # Follows the narrowing photographed outline toward the tip.
-            r=np.interp(y,[100,170,300,530,905],[2,18,43,68,78])
-            c=np.interp(y,[100,905],[331,328])
-            data[row]=scan(top,int(y),int(c-r*.92),int(c+r*.92))
-        elif t<.75:
-            f=(t-.37)/.38
-            y=360+f*584
-            data[row]=scan(mid,int(y),238,411)
-        else:
-            f=(t-.75)/.25
-            data[row]=scan(base,int(4+f*473),225,388)
-    # Preserve the actual dark strokes and uneven patina; ease changes between photos.
-    for edge in (round(.37*h),round(.75*h)):
-        for k in range(36):
-            mix=(36-k)/72
-            data[edge+k]=(1-mix)*data[edge+k]+mix*data[edge-1-k]
+    w,h=448,2304
+    # The same green island and long dark stroke appear at the bottom of 5914
+    # and top of 5913. Register them in their common image coordinate.
+    t=np.linspace(0,1,h)
+    y_tip=96+t*2080
+    y_mid=(y_tip-724)/.95+15
+    y_base=(t-.718)*1645
+    def rectify(image,y,outline):
+        refs=np.asarray(outline)
+        left,right=[np.interp(y,refs[:,0],refs[:,i]) for i in (1,2)]
+        pos=left[:,None]+(right-left)[:,None]*np.linspace(.025,.975,w)
+        sy=np.clip(2*y,0,image.height-2)
+        xy=np.uint16(pos*2)
+        pixels=np.asarray(image,float)
+        v=sy.astype(int)
+        f=(sy-v)[:,None,None]
+        return (1-f)*pixels[v[:,None],xy]+f*pixels[v[:,None]+1,xy]
+    first=rectify(top,y_tip,[(96,330,333),(169,305,356),(302,278,384),
+                            (527,257,405),(714,250,410),(948,245,410)])
+    middle=rectify(mid,y_mid,[(0,244,410),(350,230,418),(600,226,422),(949,222,424)])
+    # Only the two acrylic tips touch the obverse. Restore their two narrow
+    # edge patches from the neighbouring unlettered surface of the same face.
+    under=rectify(mid,y_mid-83,[(0,244,410),(350,230,418),(949,222,424)])
+    u=np.linspace(0,1,w)[None,:]
+    mount_y=np.clip((y_mid-293)/16,0,1)*np.clip((389-y_mid)/23,0,1)
+    mount=mount_y[:,None]*np.maximum(np.clip((.16-u)/.05,0,1),np.clip((u-.70)/.10,0,1))
+    middle=middle*(1-mount[:,:,None])+under*mount[:,:,None]
+    base_face=rectify(base,y_base,[(0,219,408),(245,214,398),(483,208,392)])
+    blend=np.clip((y_mid-10)/166,0,1)[:,None,None]
+    data=first*(1-blend)+middle*blend
+    blend=np.clip((y_base-2)/103,0,1)[:,None,None]
+    data=data*(1-blend)+base_face*blend
     rgb=Image.fromarray(np.uint8(np.clip(data,0,255))).filter(ImageFilter.UnsharpMask(1.8,85,3))
     rgb.save(OUT/"sword-face.jpg",quality=93)
     grey=ImageOps.grayscale(rgb)
     hi=np.asarray(grey,dtype=float)-np.asarray(grey.filter(ImageFilter.GaussianBlur(4)),float)+128
     normals(Image.fromarray(np.uint8(np.clip(hi,0,255))).filter(ImageFilter.GaussianBlur(.6)),1.8).save(OUT/"sword-normal.jpg",quality=90)
-    # Reverse is quiet patina, retaining visible writing only on the photographed face.
-    back=ImageOps.mirror(rgb.crop((20,30,278,660))).resize((w,720))
-    sheet=Image.new("RGB",(w,h))
-    for j in range(3):
-        sheet.paste(ImageOps.flip(back) if j%2 else back,(0,j*720))
-    sheet.save(OUT/"sword-reverse.jpg",quality=89)
-    fittings=base.crop((502,1204,684,1300))
-    fittings.resize((256,128)).save(OUT/"sword-collar.jpg",quality=92)
+    # Separate mineral deposits from rubbed bronze, keeping the broad colour
+    # variation on the undocumented reverse without repeating obverse marks.
+    green=np.clip((data[:,:,1]-data[:,:,0]+12)/39,0,1)
+    iron=np.clip((data[:,:,0]-data[:,:,1]-12)/40,0,1)
+    deposit=np.maximum(green,iron)
+    pack=np.stack((np.full_like(deposit,255),116+80*deposit,133-106*deposit),axis=-1)
+    Image.fromarray(np.uint8(pack)).save(OUT/"sword-surface.jpg",quality=88)
+    field=rgb.resize((25,74),Image.Resampling.BOX).filter(ImageFilter.GaussianBlur(1.8))
+    field=np.asarray(field.resize((w,h),Image.Resampling.BICUBIC),float)
+    pigment=base.crop((473,361,760,677))
+    raw=np.asarray(pigment,float)
+    detail=(raw-np.asarray(pigment.filter(ImageFilter.GaussianBlur(36)),float))*.8
+    detail+=(raw-raw.mean(axis=(0,1)))*.23
+    tile=np.concatenate((detail,detail[:,::-1]),axis=1)
+    tile=np.concatenate((tile,tile[::-1]),axis=0)
+    yy,xx=np.mgrid[:h,:w]
+    fine=tile[(yy+(70*np.sin(xx/239)).astype(int))%tile.shape[0],
+              (xx+(51*np.sin(yy/281)).astype(int))%tile.shape[1]]
+    Image.fromarray(np.uint8(np.clip(field*.87+fine+[8,6,1],0,255))).save(OUT/"sword-reverse.jpg",quality=90)
+    # The three hilt materials use only copper, outside the clear case fittings.
+    for filename,bounds in [("sword-collar",(528,1261,654,1289)),
+                            ("sword-grip",(547,1096,633,1206)),
+                            ("sword-disc",(465,1753,693,1797))]:
+        swatch=base.crop(bounds)
+        bands=Image.new("RGB",(swatch.width*2,swatch.height))
+        bands.paste(swatch);bands.paste(ImageOps.mirror(swatch),(swatch.width,0))
+        bands.resize((320,128),Image.Resampling.LANCZOS).save(OUT/(filename+".jpg"),quality=92)
 
 
-def surface_detail(im,name,contrast=.65):
+def surface_normal(im,name,contrast):
     gray=ImageOps.grayscale(im)
     grain=np.asarray(gray,float)-np.asarray(gray.filter(ImageFilter.GaussianBlur(6)),float)
     height=Image.fromarray(np.uint8(np.clip(128+grain*contrast,0,255)))
     normals(height.filter(ImageFilter.GaussianBlur(.65)),2.6).save(OUT/(name+"-normal.jpg"),quality=91)
+
+
+def surface_detail(im,name,contrast=.65):
+    surface_normal(im,name,contrast)
     im.save(OUT/(name+".jpg"),quality=94)
 
 
-def vessel_maps():
+def jue_maps():
     # This is the straight-walled jue. The swelling vessel in 5932/5935 has a
     # different lip, boss and pillar cap. Its decoration is kept off this object.
-    source=photo("5938",2080)
-    original=source.crop((1230,1750,1590,2010)).resize((320,230))
+    # Working landmark coordinates refer to a 910 x 991 frontal crop; sample the
+    # original 4000 x 6000 photograph, including the sharp leg and strap details.
+    raw=ImageOps.exif_transpose(Image.open(PHOTO/"IMG_5938.JPG")).convert("RGB")
+    def sample_patch(rect):
+        k=raw.width/1040
+        x0,y0,x1,y1=rect
+        return raw.crop(tuple(round(a*k) for a in (120+x0,459+y0,120+x1,459+y1)))
+    original=sample_patch((521,461,676,543)).resize((512,310))
     arr=np.asarray(original,float)
     broad=np.asarray(original.filter(ImageFilter.GaussianBlur(17)),float)
-    plain=Image.fromarray(np.uint8(np.clip((arr-broad)*.74+(broad-broad.mean(axis=(0,1)))*.29+[86,78,62],0,255)))
-    tile=Image.new("RGB",(640,460))
+    plain=Image.fromarray(np.uint8(np.clip((arr-broad)*.82+(broad-broad.mean(axis=(0,1)))*.32+[82,79,66],0,255)))
+    tile=Image.new("RGB",(plain.width*2,plain.height*2))
     for x in range(2):
         for y in range(2):
             p=ImageOps.mirror(plain) if x else plain
-            tile.paste(ImageOps.flip(p) if y else p,(320*x,230*y))
+            tile.paste(ImageOps.flip(p) if y else p,(plain.width*x,plain.height*y))
     surface_detail(tile,"jue-cast",.83)
-    band=source.crop((1232,1388,1576,1722)).resize((440,386))
-    belt=Image.new("RGB",(1760,386))
-    for k in range(4): belt.paste(ImageOps.mirror(band) if k%2 else band,(440*k,0))
-    surface_detail(belt.filter(ImageFilter.UnsharpMask(3,145,3)),"jue-band",.98)
+    # Cavity occlusion increases gradually toward the narrow floor. The map
+    # runs around each inner ring and remains independent of the gallery light.
+    lining=tile.resize((1280,512),Image.Resampling.LANCZOS)
+    occlusion=np.interp(np.linspace(0,1,512),[0,.20,.48,.75,.94,1],[.94,.87,.74,.55,.44,.41])
+    a=np.asarray(lining,float)*occlusion[:,None,None]
+    Image.fromarray(np.uint8(np.clip(a,0,255))).save(OUT/"jue-lining.jpg",quality=91)
+    band=sample_patch((500,234,675,390))
+    # Trace only the surviving brow, lower turn and eye on the near right side.
+    # These low cast ridges are especially visible as grazing light crosses the belt.
+    raised=Image.new("L",band.size,128);pen=ImageDraw.Draw(raised)
+    def trace(points,thick,value):
+        xy=[((x-500)*band.width/175,(y-234)*band.height/156) for x,y in points]
+        pen.line(xy,fill=value,width=max(1,round(thick*band.width/175)),joint="curve")
+    trace([(537,269),(557,263),(573,260),(583,256),(610,256),(648,257),(669,256)],3.0,167)
+    trace([(587,296),(610,296),(640,297),(658,296),(661,303),(661,317)],2.6,166)
+    trace([(619,316),(627,309),(639,307),(648,312),(649,321),(644,333),
+           (638,339),(628,336),(619,327)],2.1,154)
+    trace([(539,350),(541,370),(546,380),(560,384),(585,384),(624,383),(670,383)],3.1,172)
+    # Register the three front fields separately. The two-dimensional photograph
+    # has different apparent horizontal scales at the tail, waist and skirt.
+    face=sample_patch((0,0,910,991)).resize((1820,1982),Image.Resampling.LANCZOS)
+    source=np.asarray(face,float)
+    neutral=np.asarray(face.filter(ImageFilter.GaussianBlur(32)),float)
+    cast_detail=(source-neutral)*.9+(neutral-[96,86,68])*.68+[91,80,61]
+    # Preserve green and blue deposits under the rim and at the foot roots.
+    chroma=source-source.mean(axis=2,keepdims=True)
+    cast_detail+=.22*(chroma-[7,2,-9])
+    pen=Image.new("L",face.size,128)
+    pen.paste(raised.resize((350,312),Image.Resampling.LANCZOS),(1000,468))
+    mask_height=np.asarray(pen.filter(ImageFilter.GaussianBlur(1.2)),float)
+    def registered(name,left,right,upper,lower):
+        w=1792; ht=400
+        phi=np.linspace(0,2*np.pi,w,endpoint=False)[None,:]
+        depth=np.linspace(0,1,ht)[:,None]
+        u=.5+.49*np.cos(phi)
+        x0=left[0]+u*(right[0]-left[0])
+        x1=left[1]+u*(right[1]-left[1])
+        x=x0*(1-depth)+x1*depth
+        y0=np.interp(x0,*zip(*upper));y1=np.interp(x1,*zip(*lower))
+        y=y0*(1-depth)+y1*depth
+        # The projecting handle hides a strip of the wall. Continue its neighbouring
+        # bronze only through that strip, feathering at its two edges.
+        rows=(127,174,223,270,342,400,450,484,535,560)
+        lo=np.interp(y,rows,(390,394,385,383,386,394,409,424,426,427))
+        hi=np.interp(y,rows,(509,503,473,454,451,469,490,513,500,472))
+        cover=np.clip(np.minimum(x-lo,hi-x)/12,0,1)*np.clip((y-126)/9,0,1)*np.clip((558-y)/8,0,1)
+        px=np.clip((2*x).astype(int),0,1819);py=np.clip((2*y).astype(int),0,1981)
+        alt=np.clip((2*(x+113)).astype(int),0,1819)
+        observed=cast_detail[py,px]*(1-cover[:,:,None])+cast_detail[py,alt]*cover[:,:,None]
+        visibility=np.clip(.45-1.55*np.sin(phi),0,1)[...,None]
+        fallback=np.asarray(tile.resize((w,ht),Image.Resampling.LANCZOS),float)
+        data=np.clip(observed*visibility+fallback*(1-visibility),0,255)
+        photo_map=Image.fromarray(np.uint8(data))
+        g=ImageOps.grayscale(photo_map)
+        grain=np.asarray(g,float)-np.asarray(g.filter(ImageFilter.GaussianBlur(3)),float)
+        d=128+grain*.92+(mask_height[py,px]-128)*visibility[:,:,0]*(1-cover)
+        normals(Image.fromarray(np.uint8(np.clip(d,0,255))).filter(ImageFilter.GaussianBlur(.8)),2.8).save(OUT/(name+"-normal.jpg"),quality=92)
+        photo_map.save(OUT/(name+".jpg"),quality=93)
+    registered("jue-neck",(40,316),(877,686),
+               [(40,77),(67,51),(108,40),(151,43),(212,61),(278,94),(342,137),
+                (392,135),(475,125),(570,109),(686,87),(793,66),(877,41)],
+               [(316,240),(410,249),(501,253),(612,250),(686,241)])
+    registered("jue-band",(316,309),(685,690),
+               [(316,244),(404,252),(506,255),(618,251),(685,245)],
+               [(309,389),(408,397),(511,400),(614,400),(690,393)])
+    registered("jue-skirt",(309,275),(692,715),
+               [(309,397),(416,406),(524,407),(634,407),(692,400)],
+               [(275,543),(360,551),(470,554),(595,560),(715,561)])
+    def rectify(name,guide):
+        # Each (image row, left side, right side) lies inside the visible metal.
+        strip=np.empty((896,192,3),dtype=np.uint8)
+        rows,left,right=zip(*guide)
+        k=raw.width/1040
+        for i,v in enumerate(np.linspace(rows[0],rows[-1],len(strip))):
+            l=(120+np.interp(v,rows,left))*k
+            r=(120+np.interp(v,rows,right))*k
+            y=(v+459)*k
+            strip[i]=raw.transform((192,1),Image.Transform.EXTENT,(l,y,r,y+1),Image.Resampling.BILINEAR)
+        image=Image.fromarray(strip)
+        c=np.asarray(image,float)
+        b=np.asarray(image.filter(ImageFilter.GaussianBlur(24)),float)
+        tone=np.tensordot(b,[.26,.56,.18],axes=1)[:,:,None]
+        c=(c-b)*.92+(b-b.mean(axis=(0,1)))*.56+[88,82,66]+.22*(b-tone-[7,2,-9])
+        surface_detail(Image.fromarray(np.uint8(np.clip(c,0,255))),name,1.2)
+    rectify("jue-strap",[(162,435,482),(206,408,456),(265,401,435),
+            (337,402,429),(380,410,438),(420,426,449),(471,461,487)])
+    rectify("jue-leg",[(636,437,468),(686,431,462),(755,426,451),
+            (813,422,446),(871,416,434),(922,412,426),(965,408,415)])
+    rectify("jue-foot-root",[(557,435,482),(574,435,488),(587,435,485),
+            (607,438,477),(626,440,468),(638,440,467)])
 
+
+def chunyu_maps():
     ref=Image.open(ROOT/"source/chunyu-reference.jpg").convert("RGB")
     # Work from the lower wall, beyond the shoulder highlight and the display plinth.
     patch=ref.crop((525,967,826,1195)).resize((480,384))
@@ -219,44 +348,103 @@ def vessel_maps():
             p=ImageOps.mirror(grain) if x else grain
             tile.paste(ImageOps.flip(p) if y else p,(480*x,384*y))
     surface_detail(tile,"chunyu-cast",.95)
-    tiger=np.asarray(tile,float)*[.64,.62,.595]
+    # The rounded shoulder retains olive oxidation. The narrow groove beneath
+    # the outward lip is deeply shadowed even under diffuse illumination.
+    wall=tile.resize((1792,768),Image.Resampling.LANCZOS)
+    h=np.linspace(.80,0,wall.height)
+    value=np.interp(h,[0,.035,.28,.46,.55,.62,.694,.727,.747,.763,.784,.8],
+                      [.75,.92,.99,.91,.89,1.04,1.02,.82,.54,.60,.90,.95])
+    green=np.exp(-((h-.625)/.072)**2)
+    rgb=np.asarray(wall,float)*value[:,None,None]
+    rgb+=green[:,None,None]*np.array([1.1,3.6,-1.9])
+    surface_detail(Image.fromarray(np.uint8(np.clip(rgb,0,255))),"chunyu-wall",.96)
+    tiger=np.asarray(tile,float)*[.65,.64,.62]
     Image.fromarray(np.uint8(np.clip(tiger,0,255))).save(OUT/"tiger-bronze.jpg",quality=92)
+    head=ref.crop((387,465,934,740)).resize((984,495),Image.Resampling.LANCZOS)
+    mask=Image.new("L",head.size,0)
+    ImageDraw.Draw(mask).polygon([(278,227),(293,197),(321,173),(348,168),(397,178),
+      (466,207),(535,220),(573,211),(599,186),(610,156),(640,115),(670,85),
+      (699,58),(734,52),(780,54),(801,61),(815,85),(822,108),(814,130),
+      (796,137),(782,151),(770,167),(742,182),(716,185),(701,207),(691,286),
+      (662,321),(616,344),(550,333),(470,326),(398,313),(375,314),(359,323),
+      (332,340),(310,337),(284,322)],fill=255)
+    mask=mask.filter(ImageFilter.MinFilter(11)).filter(ImageFilter.GaussianBlur(3))
+    c=np.asarray(head,float)
+    b=np.asarray(head.filter(ImageFilter.GaussianBlur(9)),float)
+    weight=np.asarray(mask,float)[:,:,None]/255
+    # The physical scrolls carry broad light and shadow. The photo contributes
+    # local tool marks, dark recesses and worn facets without a locked highlight.
+    detail=(c-b)*.45+(b-[51,44,35])*.12
+    flank=Image.fromarray(np.uint8(np.clip([44,39,32]+weight*detail,0,255)))
+    surface_detail(flank,"tiger-flank",1.14)
 
-    # The published face is an image-derived relief. The clear museum arm in
-    # front of the bronze is replaced with undecorated colour from its neighbour.
+
+def ge_maps():
+    # Restore only the part concealed by perspex and cord. The dark engraved
+    # figures on the left and the framed cartouche on the right stay photographic.
     ge=photo("5948",1900)
-    original=np.asarray(ge,dtype=float)
-    restored=original.copy()
-    # Match each scan to neighbouring metal at the same relative height on the
-    # face. The separate lower zone carries only unmarked bronze from the drop.
-    ys=np.arange(original.shape[0])*.5
-    for ix in range(1140,1508):
-        x=ix*.5
-        alpha=min(1,max(0,(x-570)/25),max(0,(754-x)/25))
-        f=min(1,max(0,(x-575)/168))
-        top=np.interp(x,[570,620,690,754],[217,226,238,243])
-        bottom=np.interp(x,[570,610,690,754],[311,326,348,353])
-        depth=np.clip((ys-top)/(bottom-top),0,1)
-        dx=5*np.sin((x-580)*.13)+2*np.sin((x-580)*.47)
-        left=original[np.uint16(2*(184+depth*105)),int((420+dx)*2)]
-        right=original[np.uint16(2*(246+depth*96)),int((776+dx)*2)]
-        face=(1-f)*left+f*right
-        foot=original[np.uint16(np.clip(ys*2,632,1127)),int((565+dx)*2)]
-        weight=np.clip((ys-bottom+4)/26,0,1)[:,None]
-        patch=face*(1-weight)+foot*weight
-        restored[:,ix]=original[:,ix]*(1-alpha)+patch*alpha
-    ge=Image.fromarray(np.uint8(np.clip(restored,0,255)))
-    ge=ge.crop((176,300,1756,1152))
-    # Pull back glare on the wide facet but retain the photographed dark strokes.
-    c=np.asarray(ge,float)
-    lum=np.asarray(ImageOps.grayscale(ge),float)
-    weight=np.clip((lum-88)/112,0,.84)
-    ge=Image.fromarray(np.uint8(np.clip(c*(1-.37*weight[:,:,None]),0,255)))
-    surface_detail(ge,"ge-face",.7)
+    original=np.asarray(ge.crop((176,300,1756,1152)),np.float32)
+    y,x=np.mgrid[0:original.shape[0],0:original.shape[1]].astype(np.float32)/2
+    x+=88;y+=150
+    # An undecorated bronze sample supplies gentle colour variation and pitting,
+    # without extending letters or decorative lines into the missing area.
+    patch=ge.crop((504,428,593,475))
+    pigment=np.asarray(patch,np.float32)-np.asarray(patch.filter(ImageFilter.GaussianBlur(8)),np.float32)
+    pigment=np.clip(pigment,-22,22)
+    tile=np.concatenate((pigment,pigment[:,::-1]),axis=1)
+    tile=np.concatenate((tile,tile[::-1]),axis=0)
+    dx=(2*x+3*np.sin(y*.052)).astype(int)%tile.shape[1]
+    dy=(2*y+5*np.sin(x*.032)).astype(int)%tile.shape[0]
+    grain=tile[dy,dx]
+    rng=np.random.default_rng(5948)
+    variation=Image.fromarray(rng.integers(42,215,(57,103),dtype=np.uint8))
+    variation=variation.resize((original.shape[1],original.shape[0]),Image.Resampling.BICUBIC)
+    grain=grain+((np.asarray(variation,dtype=np.float32)-128)*.126)[:,:,None]
+    # Match both bordering copper faces row by row in relative image space.
+    # Use their diffuse colours, keeping the hidden section free of invented marks.
+    smooth=np.asarray(ge.filter(ImageFilter.GaussianBlur(10)),np.float32)
+    mix=np.clip((x-586)/164,0,1)
+    rail_top=214+(243-214)*mix
+    depth=np.clip((y-rail_top)/(130-20*mix),0,1)
+    left=smooth[np.uint16(2*(214+depth*130)),1156]
+    right=smooth[np.uint16(2*(244+depth*106)),1514]
+    cross=left*(1-mix[:,:,None])+right*mix[:,:,None]
+    foot=smooth[np.uint16(2*np.clip(y,331,559)),1164]
+    descend=np.clip((y-329)/27,0,1)[:,:,None]
+    replacement=(1-descend)*cross+descend*foot+grain*.86
+    width=np.where(y>348,16,23)
+    start=np.where(y>348,596,581)
+    alpha=np.clip((x-start)/width,0,1)*np.clip((751-x)/24,0,1)
+    restored=original*(1-alpha[:,:,None])+replacement*alpha[:,:,None]
+    # The lower edge of the attachment and its two cords leave small visible
+    # interruptions. Use image cutouts common to both sides of the exhibition skin.
+    opening=Image.new("L",(original.shape[1],original.shape[0]),255)
+    draw=ImageDraw.Draw(opening)
+    for points in [[(601,237),(608,235),(613,239),(614,252),(608,254),(602,250)],
+                   [(602,356),(608,352),(614,356),(614,377),(609,381),(602,376)],
+                   [(607,460),(612,457),(616,462),(616,481),(611,484),(606,477)]]:
+        draw.polygon([(round(2*(px-88)),round(2*(py-150))) for px,py in points],fill=0)
+    alpha8=np.asarray(opening,np.float32)/255
+    patina_rim=alpha8-np.asarray(opening.filter(ImageFilter.GaussianBlur(3)),np.float32)/255
+    restored-=patina_rim[:,:,None]*28
+    # Ease the case lighting, retaining tool marks and the real upper ridge.
+    lum=restored.mean(axis=2)
+    highlight=np.clip((lum-96)/108,0,.76)
+    restored=restored*(1-.30*highlight[:,:,None])
+    obverse=Image.fromarray(np.uint8(np.clip(restored,0,255)))
+    surface_normal(obverse,"ge-face",.86)
+    broad=(9*np.sin(x*.013)*np.cos(y*.015))[:,:,None]
+    reverse=Image.fromarray(np.uint8(np.clip([76,69,50]+grain*.82+broad,0,255)))
+    # Packed RGBA lets Blender keep each WebP as-is and use EXT_texture_webp.
+    for image,name in [(obverse,"ge-face"),(reverse,"ge-back")]:
+        image.putalpha(opening)
+        image.save(OUT/(name+".webp"),quality=93,method=6)
 
 
 if __name__=="__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     body_maps()
     sword_map()
-    vessel_maps()
+    jue_maps()
+    chunyu_maps()
+    ge_maps()
