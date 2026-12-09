@@ -3,14 +3,23 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#e7e3d9">
     <title>浙江大学艺术与考古博物馆</title>
-    <style>
-      html, body { margin: 0; height: 100%; background: #eceae4; }
-      canvas { width: 100%; height: 100%; display: block; }
-    </style>
+    <link rel="icon" href="data:,">
+    <link rel="preload" href="%BASE_URL%fonts/museum-bold.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="%BASE_URL%fonts/museum-regular.woff2" as="font" type="font/woff2" crossorigin>
   </head>
   <body>
-    <canvas aria-label="浙江大学艺术与考古博物馆三维展览"></canvas>
+    <main>
+      <picture id="arrival">
+        <source media="(max-aspect-ratio: 19/20)" srcset="%BASE_URL%models/entrance-portrait.webp">
+        <img src="%BASE_URL%models/entrance.webp" alt="" fetchpriority="high">
+      </picture>
+      <canvas id="gallery" aria-label="博物馆三维参观路线"></canvas>
+      <h1 class="accessible">浙江大学艺术与考古博物馆</h1>
+      <button id="enter" type="button">走进历史→</button>
+      <div id="reading" class="accessible"></div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
