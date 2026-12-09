@@ -1,0 +1,10 @@
+/photo/
+/.agents/
+node_modules/
+/dist/
+/source/
+/references/
+/.cache/
+/.prep-*/
+*.blend
+*.blend[0-9]*
