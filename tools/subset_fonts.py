@@ -10,7 +10,10 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("font", nargs="?", default="C:/Windows/Fonts/NotoSerifSC-VF.ttf")
 args = parser.parse_args()
-sources = [root / "index.html", root / "src/copy.ts", *(root / "src").glob("quiz*.ts")]
+sources = [root / path for path in (
+    "index.html", "src/portal/routes.ts", "src/documents/about.ts", "src/exhibition/copy.ts",
+)]
+sources.extend((root / "src/exhibition/quiz").glob("*.ts"))
 text = "".join(source.read_text(encoding="utf-8") for source in sources)
 codepoints = set(range(32, 127)) | {ord(char) for char in text if ord(char) >= 127}
 out = root / "src/fonts"

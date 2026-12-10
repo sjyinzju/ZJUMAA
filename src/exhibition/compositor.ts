@@ -34,11 +34,10 @@ export class Compositor {
         uniform float amount,wash,caption,tall,composed;varying vec2 v;
         void main(){
           if(composed<.5) {
-            float side=1.-smoothstep(.02,.68,v.x);
-            float up=smoothstep(.22,.94,v.y);
-            float opening=mix(.44*side+.07*up,up*.58,tall);
-            float reading=mix(.94*(1.-smoothstep(.30,.63,v.x)),.97*smoothstep(.53,.83,v.y),tall);
-            float alpha=wash*mix(opening,reading,caption);
+            float side=1.-smoothstep(.05,.72,v.x);
+            float up=smoothstep(.05,.74,v.y);
+            float opening=mix(.72*side+.08*up,.32*side+.52*up,tall);
+            float alpha=wash*opening;
             gl_FragColor=vec4(.956,.938,.887,alpha); return;
           }
           vec2 r=texel*amount*4.;

@@ -14,7 +14,7 @@ import {
   Vector2,
   type WebGLRenderer,
 } from 'three'
-import { exhibits, introduction, invitation, monogram, museumName } from './copy'
+import { exhibits } from './copy'
 import { idle } from './idle'
 
 const fontFamily = getComputedStyle(document.documentElement).fontFamily
@@ -29,27 +29,21 @@ float release(vec2 p, vec2 size) {
 }`
 
 type Layout = ReturnType<typeof layout>
-function layout(index: number, width: number, height: number) {
+function layout(width: number, height: number) {
   const narrow = width < 700 || width / height < 0.95
-  const hero = index === 0
-  const intro = index === 1
   const left = Math.round(width * (narrow ? 0.076 : 0.073))
-  const top = Math.round(height * (hero ? 0.11 : narrow ? 0.075 : 0.32))
-  const block = Math.floor(
-    narrow ? width - left * 2 : Math.min(width * (hero ? 0.67 : 0.33), hero ? 1050 : 490),
-  )
-  const title = hero
-    ? Math.min(narrow ? 50 : 76, Math.floor(block / ((narrow ? museumName.slice(4).length : museumName.length) * 1.035)))
-    : Math.min(narrow ? 31 : 48, Math.round(width * (narrow ? 0.076 : 0.033)))
+  const top = Math.round(height * (narrow ? 0.075 : 0.32))
+  const block = Math.floor(narrow ? width - left * 2 : Math.min(width * 0.33, 490))
+  const title = Math.min(narrow ? 31 : 48, Math.round(width * (narrow ? 0.076 : 0.033)))
   const body = narrow
     ? Math.max(15, Math.min(18, width * 0.041))
     : Math.max(17, Math.min(24, width * 0.015))
   const leading = Math.round(body * (narrow ? 1.72 : 1.94))
-  return { left, top, block, title, body, leading, hero, intro, narrow }
+  return { left, top, block, title, body, leading, narrow }
 }
 
 function drawBlock(index: number, size: Layout, dpr: number) {
-  const { block, title, body, leading, narrow, hero, intro } = size
+  const { block, title, body, leading, narrow } = size
   const el = document.createElement('canvas')
   const ctx = el.getContext('2d', { willReadFrequently: true })!
   function font(weight: number, px: number, spacing: number) {
@@ -59,66 +53,34 @@ function drawBlock(index: number, size: Layout, dpr: number) {
   }
   font(400, body, body * 0.045)
   const lines: string[] = []
-  if (!hero) {
-    const text = intro ? introduction : exhibits[index - 2].text
-    let line = ''
-    for (const c of text) {
-      if (line && ctx.measureText(line + c).width > block - body && !'，。；、：」'.includes(c)) {
-        lines.push(line)
-        line = ''
-      }
-      line += c
+  const { name, text } = exhibits[index]
+  let line = ''
+  for (const c of text) {
+    if (line && ctx.measureText(line + c).width > block - body && !'，。；、：」'.includes(c)) {
+      lines.push(line)
+      line = ''
     }
-    lines.push(line)
+    line += c
   }
-  const eyebrow = Math.round(title * 0.36)
-  const headingY = eyebrow + Math.round(title * 0.35)
-  const buttonY = Math.round(headingY + (narrow ? 2.25 : 1.05) * title + (narrow ? 17 : 20))
-  const bodyY = intro ? 19 : title + (narrow ? 20 : 34)
-  const height = hero ? buttonY + 56 : bodyY + lines.length * leading + 5
+  lines.push(line)
+  const bodyY = title + (narrow ? 20 : 34)
+  const height = bodyY + lines.length * leading + 5
   el.width = Math.ceil(block * dpr)
   el.height = Math.ceil(height * dpr)
   ctx.scale(dpr, dpr)
-  const ink = hero || intro ? '#242c29' : '#fff7e8'
-  ctx.fillStyle = ink
-  if (hero) {
-    font(700, eyebrow, eyebrow * 0.23)
-    ctx.fillStyle = '#964331'
-    ctx.fillRect(0, eyebrow * 0.49, narrow ? 23 : 36, 1.5)
-    ctx.fillStyle = ink
-    ctx.fillText(monogram, narrow ? 34 : 50, 0)
-    font(700, title, title * 0.025)
-    if (narrow) {
-      ctx.fillText(museumName.slice(0, 4), 0, headingY)
-      ctx.fillText(museumName.slice(4), 0, headingY + title * 1.08)
-    } else {
-      ctx.fillText(museumName, 0, headingY)
-    }
-    font(400, narrow ? 17 : 19, 2.1)
-    ctx.fillText(invitation, 1, buttonY + 5)
-    ctx.fillStyle = '#9b4935'
-    ctx.fillRect(0, buttonY + 38, ctx.measureText(invitation).width, 1.35)
-  } else {
-    if (intro) {
-      ctx.fillStyle = '#a4523b'
-      ctx.fillRect(0, 0, 42, 2)
-    } else {
-      font(700, title, title * 0.045)
-      const heading = exhibits[index - 2].name
-      const fit = Math.min(1, (block - 2) / ctx.measureText(heading).width)
-      if (fit < 1) font(700, Math.floor(title * fit), title * 0.035)
-      ctx.fillText(heading, 0, 0)
-    }
-    ctx.fillStyle = ink
-    font(400, body, body * 0.045)
-    lines.forEach((line, i) => ctx.fillText(line, 0, bodyY + i * leading))
-  }
-  return { el, ctx, height, buttonY }
+  ctx.fillStyle = '#fff7e8'
+  font(700, title, title * 0.045)
+  const fit = Math.min(1, (block - 2) / ctx.measureText(name).width)
+  if (fit < 1) font(700, Math.floor(title * fit), title * 0.035)
+  ctx.fillText(name, 0, 0)
+  font(400, body, body * 0.045)
+  lines.forEach((row, i) => ctx.fillText(row, 0, bodyY + i * leading))
+  return { el, ctx, height }
 }
 
 function makeBlock(index: number, w: number, h: number, dpr: number) {
-  const box = layout(index, w, h)
-  const { el, ctx, height, buttonY } = drawBlock(index, box, dpr)
+  const box = layout(w, h)
+  const { el, ctx, height } = drawBlock(index, box, dpr)
   const tex = new CanvasTexture(el)
   tex.generateMipmaps = false
   tex.minFilter = LinearFilter
@@ -130,7 +92,7 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
     dust: { value: 0 },
     ratio: { value: dpr },
     drift: { value: 1 },
-    ink: { value: new Color(index < 2 ? '#594d3d' : '#e5d8b9').convertLinearToSRGB() },
+    ink: { value: new Color('#e5d8b9').convertLinearToSRGB() },
   }
   const paper = new ShaderMaterial({
     transparent: true,
@@ -206,8 +168,6 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
     group,
     uniforms,
     points,
-    buttonY: box.top + buttonY,
-    left: box.left,
     dispose() {
       plane.geometry.dispose()
       paper.dispose()
@@ -229,14 +189,11 @@ export class Lettering {
   private generation = 0
   private reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
-  constructor(
-    private button: HTMLButtonElement,
-    wake: () => void,
-  ) {
+  constructor(wake: () => void) {
     this.camera.position.z = 1
     Promise.all([
-      document.fonts.load('700 20px Museum', '浙江大学'),
-      document.fonts.load('400 20px Museum', '走进历史'),
+      document.fonts.load('700 20px Museum', '战国雁形尊'),
+      document.fonts.load('400 20px Museum', '青铜书画'),
     ]).then(() => {
       this.ready = true
       wake()
@@ -258,27 +215,18 @@ export class Lettering {
   }
   private async prepare() {
     const generation = this.generation
-    for (let i = 0; i < exhibits.length + 2; i++) {
+    for (let i = 0; i < exhibits.length; i++) {
       await idle()
       if (generation !== this.generation) return
       if (!this.blocks.has(i)) this.blocks.set(i, makeBlock(i, this.width, this.height, this.ratio))
     }
   }
   render(renderer: WebGLRenderer, index: number, reveal: number, dust: number) {
-    this.button.hidden = index !== 0 || dust > 0.02 || !this.ready
     if (index < 0 || reveal <= 0 || dust >= 1 || !this.ready) return
     let block = this.blocks.get(index)
     if (!block) {
       block = makeBlock(index, this.width, this.height, this.ratio)
       this.blocks.set(index, block)
-    }
-    if (!this.button.hidden) {
-      Object.assign(this.button.style, {
-        left: block.left + 'px',
-        top: block.buttonY + 'px',
-        width: '125px',
-        height: '44px',
-      })
     }
     this.scene.add(block.group)
     block.uniforms.reveal.value = reveal

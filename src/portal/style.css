@@ -1,0 +1,165 @@
+@font-face {
+  font-family: Museum;
+  src: url('../fonts/museum-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Museum;
+  src: url('../fonts/museum-bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+}
+:root {
+  --museum-serif: Museum, 'Noto Serif SC', 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
+  --museum-paper: #f7f4ed;
+  --museum-ink: #262c29;
+  --museum-accent: #943c2c;
+  --site-bar-height: 4rem;
+  font-family: var(--museum-serif);
+  color: var(--museum-ink);
+  background: var(--museum-paper);
+  font-synthesis: none;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+button, a {
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 2px solid var(--museum-accent);
+  outline-offset: 4px;
+}
+.accessible {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+#portal-hero {
+  position: fixed;
+  top: clamp(1.5rem, 10vh, 7rem);
+  left: clamp(1.25rem, 7.3vw, 10rem);
+  right: 1.25rem;
+  color: var(--museum-ink);
+  pointer-events: none;
+}
+.hero-mark {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  font-size: clamp(.8rem, 1.4vw, 1.15rem);
+  font-weight: 700;
+  letter-spacing: .24em;
+}
+.hero-mark span:first-child {
+  width: 2rem;
+  height: 2px;
+  background: var(--museum-accent);
+}
+#portal-hero h1 {
+  margin: .28em 0 .43em;
+  font-size: clamp(1.8rem, 4.5vw, 4.65rem);
+  letter-spacing: -.017em;
+  line-height: 1.18;
+}
+#portal-nav {
+  display: grid;
+  width: max-content;
+  max-width: 100%;
+}
+#portal-nav :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  min-height: clamp(2.75rem, 5.8vh, 3.25rem);
+  padding: .3rem 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: clamp(1.03rem, 1.55vw, 1.45rem);
+  letter-spacing: .035em;
+  text-decoration: none;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#portal-nav :is(a, button) span:last-child {
+  color: var(--museum-accent);
+}
+#portal-nav :is(a, button):hover,
+#portal-nav button {
+  color: var(--museum-accent);
+}
+#portal-nav button {
+  font-weight: 700;
+}
+#portal-hero[inert] #portal-nav * {
+  pointer-events: none;
+}
+.site-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--site-bar-height);
+  padding-inline: clamp(1.2rem, 5vw, 5rem);
+  border-bottom: 1px solid #ded8ca;
+  background: var(--museum-paper);
+}
+.site-home {
+  display: inline-flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 2.75rem;
+  color: var(--museum-ink);
+  font-size: .95rem;
+  text-decoration: none;
+}
+.site-home:hover, .site-home span, .site-mark {
+  color: var(--museum-accent);
+}
+.site-mark {
+  font-size: .88rem;
+  font-weight: 700;
+  letter-spacing: .2em;
+}
+.page-title {
+  margin: clamp(2rem, 7vh, 5rem) clamp(1.2rem, 8vw, 8rem);
+  font-size: clamp(1.8rem, 4vw, 3rem);
+}
+@media (max-width: 700px) {
+  #portal-hero h1 {
+    margin-bottom: .58em;
+  }
+  #portal-hero h1 span {
+    display: block;
+  }
+  #portal-nav {
+    row-gap: .4rem;
+  }
+}
+@media (max-height: 530px) {
+  #portal-hero {
+    top: max(.9rem, 4vh);
+  }
+  #portal-hero h1 {
+    font-size: clamp(1.45rem, 5.9vh, 2.5rem);
+  }
+  #portal-nav :is(a, button) {
+    min-height: clamp(1.55rem, 8vh, 2.75rem);
+    padding-block: .15rem;
+  }
+  #portal-nav {
+    row-gap: .2rem;
+  }
+}

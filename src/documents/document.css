@@ -1,0 +1,218 @@
+.museum-document {
+  --document-ink: #282620;
+  --document-muted: #61594f;
+  --document-accent: #843f2e;
+  --document-line: #d9d1c3;
+  display: flex;
+  align-items: flex-start;
+  gap: clamp(1rem, 2.5vw, 3rem);
+  max-inline-size: 90rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem) clamp(1rem, 4vw, 4rem) 5rem;
+  color: var(--document-ink);
+  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+
+.document-library {
+  position: sticky;
+  top: calc(var(--site-bar-height, 4rem) + 1.5rem);
+  flex: none;
+  padding-inline-end: 1rem;
+  border-inline-end: 1px solid var(--document-line);
+}
+
+.document-library[open] {
+  inline-size: 12rem;
+}
+
+.document-library summary {
+  padding-block: .55rem;
+  cursor: pointer;
+}
+
+.document-page {
+  flex: 1;
+  min-inline-size: 0;
+  max-inline-size: 74rem;
+  margin-inline: auto;
+}
+
+.document-cover {
+  display: block;
+  inline-size: 100%;
+  block-size: clamp(15rem, 26vw, 22rem);
+  object-fit: cover;
+  object-position: center 83%;
+  background: #e2dcd0;
+}
+
+.document-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: clamp(1.75rem, 5vw, 4.75rem);
+  padding: clamp(1.75rem, 4vw, 3.75rem) clamp(0rem, 2.25vw, 2rem) 0;
+}
+
+.document-layout:has(.document-outline) {
+  grid-template-columns: minmax(7.25rem, .25fr) minmax(0, 1fr);
+}
+
+.document-outline {
+  position: sticky;
+  top: calc(var(--site-bar-height, 4rem) + 1.5rem);
+  align-self: start;
+  font-size: .9375rem;
+}
+
+.document-outline p {
+  margin: 0 0 .65rem;
+  color: var(--document-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.document-outline ul,
+.document-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.document-outline a {
+  display: block;
+  padding: .55rem .7rem;
+  border-inline-start: 2px solid var(--document-line);
+  color: inherit;
+  text-decoration: none;
+}
+
+.document-outline a:hover,
+.document-outline a[aria-current] {
+  border-color: var(--document-accent);
+  background: #eee6d8;
+  color: var(--document-accent);
+}
+
+.document-article {
+  inline-size: min(100%, 46rem);
+  font-size: .975rem;
+  line-height: 1.9;
+}
+
+.document-article h1,
+.document-article h2 {
+  margin: 0;
+  line-height: 1.35;
+  font-weight: 700;
+  scroll-margin-block-start: calc(var(--site-bar-height, 4rem) + 1.25rem);
+}
+
+.document-article h1 {
+  font-family: Museum, 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
+  font-size: clamp(2.05rem, 4.5vw, 3.4rem);
+}
+
+.document-article h2 {
+  margin-bottom: .85rem;
+  font-size: clamp(1.4rem, 2.3vw, 1.8rem);
+}
+
+.document-article p {
+  margin: .75rem 0;
+}
+
+.document-article .document-lead {
+  margin-top: 1rem;
+  color: var(--document-muted);
+  font-size: clamp(1.04rem, 1.8vw, 1.2rem);
+}
+
+.document-article section {
+  margin-block-start: 2.25rem;
+  padding-block-start: 1.7rem;
+  border-block-start: 1px solid var(--document-line);
+}
+
+.document-article figure {
+  margin: 1.75rem 0 1.25rem;
+}
+
+.document-article figure img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  background: #e2dcd0;
+}
+
+.document-article figcaption {
+  margin-block-start: .4rem;
+  color: var(--document-muted);
+  font-size: .85rem;
+}
+
+.document-article a {
+  color: var(--document-accent);
+  text-underline-offset: .25em;
+}
+
+.museum-document :is(a, summary):focus-visible {
+  outline: 2px solid var(--document-accent);
+  outline-offset: 3px;
+}
+
+.document-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .45rem 1.2rem;
+}
+
+.document-facts dt {
+  font-weight: 650;
+}
+
+.document-facts dd {
+  margin: 0;
+}
+
+.document-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1.2rem;
+}
+
+@media (max-width: 760px) {
+  .museum-document {
+    display: block;
+  }
+
+  .document-library {
+    position: static;
+    margin-block-end: 1rem;
+    padding-block-end: .6rem;
+    border: 0;
+    border-block-end: 1px solid var(--document-line);
+  }
+
+  .document-library[open] {
+    inline-size: auto;
+  }
+
+  .document-cover {
+    block-size: auto;
+    aspect-ratio: 1.9;
+  }
+
+  .document-layout:has(.document-outline) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .document-outline {
+    position: static;
+  }
+
+  .document-outline ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 .35rem;
+  }
+}

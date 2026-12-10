@@ -1,363 +1,116 @@
-import './style.css'
-import {
-  ACESFilmicToneMapping,
-  MathUtils,
-  Euler,
-  PerspectiveCamera,
-  Quaternion,
-  Vector3,
-  WebGLRenderer,
-} from 'three'
-import { Compositor } from './compositor'
-import { exhibits, introduction } from './copy'
-import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, entranceTime, entryButtonStop, quizEntrance, range, routeScreens, stations } from './route'
-import { makeWorld } from './world'
-import { preparePool } from './pool'
-import { idle } from './idle'
-import { connectQuiz } from './quiz'
+import './portal/style.css'
+import './exhibition/style.css'
+import { renderAbout, showAboutSection } from './documents/about'
+import { currentRole, pageHref, pagesFor } from './portal/routes'
 
-const canvas = document.querySelector<HTMLCanvasElement>('#gallery')!
-window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
-document.querySelector('main')!.style.setProperty('--route-screens', String(routeScreens))
-const arrival = document.querySelector<HTMLPictureElement>('#arrival')!
-const enter = document.querySelector<HTMLButtonElement>('#enter')!
-const enterQuiz = document.querySelector<HTMLButtonElement>('#enter-quiz')!
-connectQuiz(enterQuiz)
-const reader = document.querySelector<HTMLElement>('#reading')!
-for (const [title, text] of [['', introduction], ...exhibits.map((x) => [x.name, x.text])]) {
-  if (title) {
-    const heading = document.createElement('h2')
-    heading.textContent = title
-    reader.append(heading)
-  }
-  const p = document.createElement('p')
-  p.textContent = text
-  reader.append(p)
-}
-const grab = document.createElement('div')
-grab.setAttribute('aria-hidden', 'true')
-grab.className = 'grab'
-document.body.append(grab)
+const exhibition = document.querySelector<HTMLElement>('#exhibition')!
+const hero = document.querySelector<HTMLElement>('#portal-hero')!
+const navigation = document.querySelector<HTMLElement>('#portal-nav')!
+const sitePage = document.querySelector<HTMLElement>('#site-page')!
+const content = document.querySelector<HTMLElement>('#page-body')!
+const poster = document.querySelector<HTMLTemplateElement>('#arrival-template')!
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+const museumName = document.title
+const pages = pagesFor(currentRole())
+let tour: Promise<ReturnType<typeof import('./exhibition').startExhibition> | undefined> | undefined
+let currentPage: string | undefined
+let departing = false
+let returnFocus: HTMLAnchorElement | undefined
 
-const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' })
-renderer.autoClear = false
-renderer.toneMapping = ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.03
-const camera = new PerspectiveCamera(41, 1, 0.05, 230)
-const view = new Compositor()
-const text = new Lettering(enter, wake)
-const world = makeWorld(renderer, camera, wake)
-const aim = new Vector3(),
-  eye = new Vector3(),
-  center = new Vector3(),
-  desired = new Vector3()
-const baseRotation = new Quaternion(),
-  spin = new Quaternion(),
-  delta = new Quaternion()
-const homeRotation = new Quaternion(),
-  axis = new Vector3(0, 1, 0)
-const offsets = stations.map(() => new Quaternion())
-const tilt = stations.map(() => new Euler(0, 0, 0, 'YXZ'))
-let pointerX = 0, pointerY = 0
-const media = window.matchMedia('(prefers-reduced-motion: reduce)')
-let w = 0,
-  h = 0,
-  requestedResize = true,
-  maxScroll = 1
-let p = 0,
-  target = 0,
-  frame = 0,
-  lastTime = 0
-let active = -1,
-  cacheStation = -1,
-  cacheRevision = -1,
-  cacheShadow = false
-let museumReady = false
-let lastPrefetch = ''
-let direction = 1
-let updatePool: ReturnType<typeof preparePool>
-world.architecture
-  .then(async () => {
-    updatePool = preparePool(renderer, world.scene, camera)
-    museumReady = true
-    wake()
-    await idle()
-    renderer.initRenderTarget(view.target)
-    renderer.setRenderTarget(view.target)
-    const compiled = renderer.compileAsync(world.scene, camera)
-    renderer.setRenderTarget(null)
-    await compiled
-    await idle()
-    await view.warm(renderer)
-  })
-  .catch((error) => {
-    console.error('Museum load failed', error)
-    if (museumReady) return
-    const retry = document.createElement('button')
-    retry.className = 'retry-load'
-    retry.textContent = '重新载入展览'
-    retry.onclick = () => location.reload()
-    document.body.append(retry)
-  })
-
-function wake() {
-  if (!frame && !document.hidden) frame = requestAnimationFrame(draw)
-}
-function resize() {
-  w = canvas.clientWidth
-  h = canvas.clientHeight
-  maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
-  target = clamp(scrollY / maxScroll)
-  const dpr = Math.min(window.devicePixelRatio, 1.5)
-  renderer.setPixelRatio(dpr)
-  renderer.setSize(w, h, false)
-  view.resize(w, h, dpr)
-  text.resize(w, h, dpr)
-  camera.aspect = w / h
-  camera.fov = w / h < 0.95 ? 53 : 40
-  camera.updateProjectionMatrix()
-  cacheStation = -1
-  requestedResize = false
+for (const { id, title } of pages) {
+  const link = document.createElement('a')
+  link.href = pageHref(id)
+  const label = document.createElement('span')
+  label.dataset.dissolveInk = ''
+  label.textContent = title
+  const arrow = document.createElement('span')
+  arrow.dataset.dissolveInk = ''
+  arrow.setAttribute('aria-hidden', 'true')
+  arrow.textContent = '→'
+  link.append(label, arrow)
+  navigation.append(link)
 }
 
-let pointer = -1
-const lastBall = new Vector3(),
-  newBall = new Vector3()
-let ballX = 0,
-  ballY = 0,
-  ballRadius = 1
-function ball(out: Vector3, x: number, y: number) {
-  const u = (x - ballX) / ballRadius,
-    v = (ballY - y) / ballRadius,
-    n = u * u + v * v
-  return out.set(u, v, n <= 0.5 ? Math.sqrt(1 - n) : 0.5 / Math.sqrt(n)).normalize()
-}
-grab.addEventListener('pointerdown', (e) => {
-  if (active < 0 || pointer !== -1 || e.button !== 0) return
-  pointer = e.pointerId
-  grab.setPointerCapture(pointer)
-  grab.classList.add('turning')
-  pointerX = e.clientX
-  pointerY = e.clientY
-  ball(lastBall, e.clientX, e.clientY)
-})
-grab.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== pointer || active < 0) return
-  if (stations[active].kind === 'painting') {
-    const angles = tilt[active]
-    angles.y = MathUtils.clamp(angles.y + (e.clientX - pointerX) / ballRadius * 0.7, -0.32, 0.32)
-    angles.x = MathUtils.clamp(angles.x + (e.clientY - pointerY) / ballRadius * 0.55, -0.16, 0.16)
-    offsets[active].setFromEuler(angles)
-    pointerX = e.clientX
-    pointerY = e.clientY
-  } else {
-    ball(newBall, e.clientX, e.clientY)
-    delta.setFromUnitVectors(lastBall, newBall)
-    offsets[active].premultiply(delta).normalize()
-    lastBall.copy(newBall)
-  }
-  wake()
-})
-function release() {
-  if (pointer !== -1 && grab.hasPointerCapture(pointer)) grab.releasePointerCapture(pointer)
-  pointer = -1
-  grab.classList.remove('turning')
-}
-grab.addEventListener('lostpointercapture', release)
-grab.addEventListener('pointerup', release)
-grab.addEventListener('pointercancel', release)
+function showLocation(focus = false, smooth = false) {
+  const [id, section = ''] = location.hash.startsWith('#/') ? location.hash.slice(2).split('/') : []
+  const page = pages.find((entry) => entry.id === id)
+  if (id && !page) history.replaceState(null, '', pageHref())
+  const nextPage = page?.id ?? ''
+  const changed = currentPage !== nextPage
+  currentPage = nextPage
+  const atEntrance = !page
 
-function draw(time: number) {
-  frame = 0
-  if (document.hidden) return
-  if (requestedResize) resize()
-  const dt = Math.min(0.055, Math.max(1 / 240, (time - lastTime) / 1000))
-  lastTime = time
-  p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
-  if (Math.abs(p - target) < 0.000012) p = target
-  const next = stationAt(p)
-  const destination = stationAt(target)
-  const prefetch = `${next}/${destination}/${direction}`
-  if (museumReady && prefetch !== lastPrefetch) {
-    lastPrefetch = prefetch
-    world.preload(next, destination, direction)
-  }
-  cameraAt(p, eye, aim)
-  const entry = entranceTime(p)
-  if (w / h < 0.95 && entry < 0.24) {
-    const atDoor = ease(range(entry, 0.035, 0.075)) * (1 - ease(range(entry, 0.18, 0.24)))
-    eye.z += 4 * atDoor
-    aim.x += 3.65 * atDoor
-    aim.y += 1.35 * atDoor
-  }
-  if (w / h < 0.95 && entry < 0.075) {
-    // On a portrait screen widen the view of both the western pool and the door.
-    const opening = 1 - ease(entry / 0.075)
-    eye.z += opening * 8
-    aim.x -= opening * 1.5
-  }
-  camera.position.copy(eye)
-  camera.lookAt(aim)
-  camera.updateMatrixWorld()
-  const index = stations.findIndex((s) => p > s.start && p < s.end)
-  const station = stations[index]
-  const painting = station?.kind === 'painting'
-  const local = station ? range(p, station.start, station.end) : 0
-  const blend =
-    station && museumReady
-      ? ease(local / 0.155) * (1 - ease((local - 0.835) / 0.165))
-      : 0
-  const q = range(local, 0.155, 0.835)
-  let chapter = -1,
-    reveal = 0,
-    dust = 0,
-    wash = 0
-  if (entry < 0.063) {
-    chapter = 0
-    reveal = 1
-    dust = ease(range(entry, 0.003, 0.059))
-    wash = 0.93 * (1 - dust)
-  } else if (entry < 0.18) {
-    chapter = 1
-    reveal = ease(range(entry, 0.069, 0.099))
-    dust = ease(range(entry, 0.139, 0.176))
-    wash = 0.94 * reveal * (1 - dust)
-  } else if (station && blend > 0.999 && q > 0 && q < 1) {
-    chapter = index + 2
-    reveal = ease(range(q, 0, painting ? 0.12 : 1 / 3))
-    dust = ease(range(q, painting ? 0.22 : 0.5, painting ? 0.43 : 11 / 12))
+  if (changed) {
+    document.title = page ? `${page.title} · ${museumName}` : museumName
+    exhibition.hidden = !atEntrance
+    sitePage.hidden = atEntrance
+    document.documentElement.classList.toggle('exhibition-open', atEntrance)
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
-  if (active !== index || blend === 0) {
-    if (active !== -1) {
-      const old = world.assets[active]
-      world.scene.add(old.pivot)
-      old.pivot.position.copy(old.home)
-      old.pivot.scale.setScalar(1)
-      old.pivot.rotation.set(0, stations[active].yaw, 0)
-      world.supports[active].shadow.visible = true
-      release()
+  if (atEntrance) {
+    if (!tour) {
+      const opening = poster.content.cloneNode(true) as DocumentFragment
+      const image = opening.querySelector('img')!
+      image.addEventListener('load', () => { image.hidden = false }, { once: true })
+      exhibition.prepend(opening)
+      tour = import('./exhibition')
+        .then(({ startExhibition }) => startExhibition(exhibition, hero))
+        .catch((error) => {
+          console.error('Museum load failed', error)
+          navigation.querySelector<HTMLButtonElement>('#enter')!.disabled = true
+          exhibition.classList.add('poster-only')
+          return undefined
+        })
     }
-    active = blend > 0 ? index : -1
-    cacheStation = -1
+    if (changed) void tour.then((gallery) => gallery?.resume())
+    if (focus) (returnFocus ?? hero.querySelector('h1'))?.focus({ preventScroll: true })
+    return
   }
-  const waterMoving = !blend && !media.matches && !!updatePool?.(time * 0.001)
-  if (blend > 0) {
-    active = index
-    const a = world.assets[index],
-      narrow = w / h < 0.95 || w < 700
-    if (a.pivot.parent !== world.front) world.front.add(a.pivot)
-    world.supports[index].shadow.visible = blend < 0.08
-    const fov = Math.tan(MathUtils.degToRad(camera.fov / 2))
-    const viewingDepth = 1.95
-    const frustumH = 2 * fov * viewingDepth
-    const wideObject = a.size.x > a.size.y * 1.45
-    const fitHeight = narrow ? (painting ? 0.55 : wideObject ? 0.44 : 0.57) : (wideObject ? 0.73 : 0.83)
-    const fitWidth = narrow ? 0.80 : 0.49
-    const width = painting ? a.size.x : Math.hypot(a.size.x, a.size.z)
-    const whole = Math.min(frustumH * fitHeight / a.size.y, frustumH * camera.aspect * fitWidth / width)
-    const zoom = painting ? ease(range(q, 0.22, 0.42)) * (1 - ease(range(q, 0.83, 1))) : 0
-    const nx = narrow ? 0 : 0.36
-    const closeWidth = Math.min(0.89, 0.95 - Math.abs(nx))
-    const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * closeWidth / width)
-    const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom) * (station.focusScale ?? 1)
-    const projectedHeight = scale * a.size.y / frustumH
-    const restY = narrow ? Math.min(-0.2, whole * a.size.y / frustumH - 0.69)
-      : wideObject ? whole * a.size.y / frustumH - 0.79 : -0.055
-    // At magnification, move the top and bottom edges through the viewport in reading order.
-    const scan = ease(range(q, 0.42, 0.83))
-    const readingHeight = narrow ? Math.min(0.62, projectedHeight * 0.76) : 0.84
-    const ny = (restY + 2 * (station.focusLift ?? 0)) * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - readingHeight)
-    desired.set(nx * viewingDepth * fov * camera.aspect, ny * viewingDepth * fov, -viewingDepth)
-    camera.localToWorld(desired)
-    a.pivot.position.lerpVectors(a.home, desired, blend)
-    a.pivot.scale.setScalar(MathUtils.lerp(1, scale, blend))
-    spin.setFromAxisAngle(axis, painting ? 0 : Math.PI * 2 * q)
-    baseRotation.copy(camera.quaternion).multiply(offsets[index]).multiply(spin)
-    homeRotation.setFromAxisAngle(axis, station.yaw)
-    a.pivot.quaternion.slerpQuaternions(homeRotation, baseRotation, blend)
-    if (
-      cacheStation !== index ||
-      cacheRevision !== world.revision ||
-      cacheShadow !== world.supports[index].shadow.visible
-    ) {
-      renderer.setRenderTarget(view.target)
-      renderer.clear()
-      renderer.render(world.scene, camera)
-      renderer.setRenderTarget(null)
-      cacheStation = index
-      cacheRevision = world.revision
-      cacheShadow = world.supports[index].shadow.visible
+
+  if (changed) {
+    if (page.id === 'about') renderAbout(content, (anchor) => pageHref('about', anchor))
+    else {
+      const title = document.createElement('h1')
+      title.className = 'page-title'
+      title.textContent = page.title
+      content.replaceChildren(title)
     }
-    renderer.clear()
-    view.render(renderer, blend, 0, ease(range(q, 0, 0.12)) * (1 - ease(range(q, painting ? 0.23 : 0.75, painting ? 0.44 : 0.94))))
-    renderer.clearDepth()
-    renderer.render(world.front, camera)
-    center.copy(a.pivot.position).project(camera)
-    ballX = ((center.x + 1) * w) / 2
-    ballY = ((1 - center.y) * h) / 2
-    ballRadius = Math.max(65, Math.min(w * 0.39, h * 0.34))
-    if (blend > 0.45) {
-      const bw = Math.min(w * 0.9, Math.max(120, ((scale * a.size.x) / frustumH) * h + 45))
-      const bh = Math.max(110, ((scale * a.size.y) / frustumH) * h + 38)
-      const top = Math.max(0, ballY - bh / 2)
-      const bottom = Math.min(h, ballY + bh / 2)
-      Object.assign(grab.style, {
-        display: 'block',
-        left: ballX - bw * 0.5 + 'px',
-        top: top + 'px',
-        width: bw + 'px',
-        height: Math.max(0, bottom - top) + 'px',
-      })
-    } else grab.style.display = 'none'
-  } else {
-    grab.style.display = 'none'
-    renderer.clear()
-    if (museumReady) renderer.render(world.scene, camera)
-    view.render(renderer, 0, wash, chapter === 1 ? 1 : 0)
   }
-  text.render(renderer, chapter, reveal, dust)
-  const showQuiz = museumReady && p >= quizEntrance
-  if (enterQuiz.hidden === showQuiz) enterQuiz.hidden = !showQuiz
-  if (museumReady && arrival.isConnected) arrival.remove()
-  if ((museumReady && p !== target) || waterMoving) wake()
+  const target = page.id === 'about' ? showAboutSection(content, section) : null
+  if (target) {
+    target.scrollIntoView({ block: 'start', behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant' })
+  } else if (!changed) window.scrollTo({ top: 0, behavior: 'instant' })
+  const heading = target ?? content.querySelector('h1')
+  if (focus && heading) {
+    heading.tabIndex = -1
+    heading.focus({ preventScroll: true })
+  }
 }
 
-function stationAt(progress: number) {
-  const index = stations.findIndex(s => progress <= s.end)
-  return index < 0 ? stations.length - 1 : index
-}
+document.addEventListener('click', async (event) => {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#/"]')
+  if (!link) return
+  event.preventDefault()
+  if (departing || link.hash === location.hash) return
+  const fromEntrance = exhibition.contains(link)
+  if (fromEntrance) {
+    returnFocus = link
+    departing = true
+    const originalHash = location.hash
+    const gallery = await tour
+    if (location.hash === originalHash && !exhibition.hidden) await gallery?.dissolve()
+    departing = false
+    if (location.hash !== originalHash) {
+      if (!exhibition.hidden) gallery?.resume()
+      return
+    }
+  }
+  history.pushState(null, '', link.hash)
+  showLocation(true, !fromEntrance)
+})
 
-enter.addEventListener('click', () =>
-  window.scrollTo({ top: entryButtonStop * maxScroll, behavior: media.matches ? 'instant' : 'smooth' }),
-)
-window.addEventListener(
-  'scroll',
-  () => {
-    const nextTarget = clamp(scrollY / maxScroll)
-    if (nextTarget !== target) direction = Math.sign(nextTarget - target)
-    target = nextTarget
-    wake()
-  },
-  { passive: true },
-)
-window.addEventListener('resize', () => {
-  requestedResize = true
-  wake()
-})
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    cancelAnimationFrame(frame)
-    frame = 0
-    lastTime = 0
-  } else wake()
-})
-media.addEventListener('change', wake)
-window.addEventListener('online', () => {
-  lastPrefetch = ''
-  wake()
-})
-resize()
-p = target
-wake()
+// Direct fragment edits and browser Back/Forward use the same page resolution.
+window.addEventListener('hashchange', () => showLocation(true))
+showLocation()
