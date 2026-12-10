@@ -11,16 +11,19 @@ import {
 import { Compositor } from './compositor'
 import { exhibits, introduction } from './copy'
 import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, entranceTime, entryButtonStop, range, routeScreens, stations } from './route'
+import { cameraAt, clamp, ease, entranceTime, entryButtonStop, quizEntrance, range, routeScreens, stations } from './route'
 import { makeWorld } from './world'
 import { preparePool } from './pool'
 import { idle } from './idle'
+import { connectQuiz } from './quiz'
 
 const canvas = document.querySelector<HTMLCanvasElement>('#gallery')!
 window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
 document.querySelector('main')!.style.setProperty('--route-screens', String(routeScreens))
 const arrival = document.querySelector<HTMLPictureElement>('#arrival')!
 const enter = document.querySelector<HTMLButtonElement>('#enter')!
+const enterQuiz = document.querySelector<HTMLButtonElement>('#enter-quiz')!
+connectQuiz(enterQuiz)
 const reader = document.querySelector<HTMLElement>('#reading')!
 for (const [title, text] of [['', introduction], ...exhibits.map((x) => [x.name, x.text])]) {
   if (title) {
@@ -315,6 +318,8 @@ function draw(time: number) {
     view.render(renderer, 0, wash, chapter === 1 ? 1 : 0)
   }
   text.render(renderer, chapter, reveal, dust)
+  const showQuiz = museumReady && p >= quizEntrance
+  if (enterQuiz.hidden === showQuiz) enterQuiz.hidden = !showQuiz
   if (museumReady && arrival.isConnected) arrival.remove()
   if ((museumReady && p !== target) || waterMoving) wake()
 }

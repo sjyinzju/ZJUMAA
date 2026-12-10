@@ -14,7 +14,8 @@ export function range(n: number, a: number, b: number) {
 const travel = 0.92
 const duration = (painting: boolean) => painting ? 5.35 : 4.55
 const entry = 8.2
-const total = exhibits.reduce((sum, e, i) => sum + duration(e.kind === 'painting') + (i ? travel : 0), entry)
+const doorHold = 0.65
+const total = exhibits.reduce((sum, e, i) => sum + duration(e.kind === 'painting') + (i ? travel : 0), entry) + travel + doorHold
 let elapsed = entry
 export const stations = exhibits.map((exhibit, i) => {
   if (i) elapsed += travel
@@ -29,6 +30,7 @@ export const entranceTime = (p: number) => p * 0.282 / stations[0].start
 const introTime = (t: number) => t * stations[0].start / 0.282
 export const entryButtonStop = introTime(0.12)
 export const routeScreens = Math.ceil(total) + 1
+export const quizEntrance = 1 - doorHold / total
 
 const curve = (points: XYZ[]) =>
   new CatmullRomCurve3(
@@ -38,6 +40,7 @@ const curve = (points: XYZ[]) =>
   )
 const entrance: XYZ = [-1.8, 1.9, 14]
 const doorway: XYZ = [-3.85, 1.75, -0.5]
+const lastStation = stations[stations.length - 1]
 const legs = [
   {
     from: 0,
@@ -61,6 +64,12 @@ const legs = [
       look: curve([previous.aim, ...via.map(([x,y,z]): XYZ => [x-2,y,z-2]), station.aim]),
     }
   }),
+  {
+    from: lastStation.end,
+    to: quizEntrance,
+    path: curve([lastStation.camera, [-9.35, 1.62, -52.45]]),
+    look: curve([lastStation.aim, [-7.91, 1.55, -57.54]]),
+  },
 ]
 
 export function cameraAt(p: number, eye: Vector3, target: Vector3) {
