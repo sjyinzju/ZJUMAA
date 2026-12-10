@@ -2,7 +2,7 @@ export const museumName = '浙江大学艺术与考古博物馆'
 export const monogram = 'ZJUMAA'
 export const invitation = '走进历史→'
 export const introduction =
-  '在紫金港校园西侧，浅灰砌块与玻璃围合出一座静谧的博物馆。水池映着入口的格栅，日光沿长廊徐徐移过。从门厅的青铜雁出发，循着铜上的纹、石上的字，一路走进明人的山水和庭院。'
+  '在紫金港校园西侧，浅灰砌块与玻璃围合出一座静谧的博物馆。水池映着入口的格栅，日光沿长廊徐徐移过。从门厅的青铜雁出发，循着铜上的纹、石上的字，一路走进古人的精神世界。'
 
 export type XYZ = [number, number, number]
 type Exhibit = {
