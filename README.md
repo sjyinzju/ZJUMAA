@@ -1,9 +1,36 @@
-# ZJUMAA · 浙江大学艺术与考古博物馆数字展览
+# ZJUMAA · 浙江大学艺术与考古博物馆
 
-这是一座可在浏览器中漫游的三维博物馆。沿着紫金港校园艺博馆的入口、门厅与长廊滚动前行，可以驻足鉴赏十件青铜器、碑刻与书画。从战国雁形尊到仇英《剑阁图》，器物支持拖动旋转，立轴可逐段放大纵览。
+面向游客、志愿者和志愿队管理者的艺博馆综合网站。首页提供三维参观、馆情文档和各角色的栏目入口。继续滚动或点击「进入博物馆」，即可沿入口、门厅和长廊鉴赏十件青铜器、碑刻与书画，拖动旋转器物，或放大纵览立轴。路线末尾设有馆中问答。
 
-展览尽头设有馆中问答。每轮从两套题库抽取五道展品知识选择题和五道 Emoji 谜题。
+「关于博物馆」介绍馆史、建筑、馆藏和参观方式。展览信息、登录、注册、志愿者和团队服务已预留页面，业务内容将在后续阶段接入。
 
-网站由 Vite、TypeScript 和 Three.js 构建，建筑及器物使用 Blender 制作，展览通过 GitHub Pages 提供浏览。
+## 本地运行
 
-[在线展览](https://sjyinzju.github.io/ZJUMAA/)
+```sh
+npm ci
+npm run dev
+npm run build
+```
+
+开发服务首页支持通过 `?role=visitor`、`?role=volunteer` 或 `?role=admin` 预览相应菜单。静态站默认以匿名身份访问，正式登录后将由服务端会话提供角色。文档和栏目使用 `#/` 路由，可直接访问或刷新，例如 `#/about/architecture`。
+
+## 项目结构
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/main.ts`、`src/portal/` | 页面路由、角色菜单与网站样式 |
+| `src/documents/` | 通用文档布局、目录及馆情正文 |
+| `src/exhibition/` | Three.js 三维参观、展签粒子、首页消散和馆中问答 |
+| `public/` | 模型、画心、馆情照片等网站素材 |
+| `database/migrations/` | 服务器侧 PostgreSQL 迁移 |
+| `tools/` | 模型、贴图和字体的制作脚本 |
+
+网站使用 Vite、TypeScript 和 Three.js，建筑及器物由 Blender 制作。静态构建产物为 `dist/`，GitHub Pages 使用仓库子路径。[在线展览](https://sjyinzju.github.io/ZJUMAA/)
+
+## 数据库
+
+初始迁移创建 `users` 和 `documents` 两张空表。用户表保存邮箱、显示名与角色，文档表保存标题、正文、唯一地址名称及作者关系。待服务器上的空数据库配置好后，从仓库根目录运行以下命令（PowerShell）。连接信息保存在服务器环境中，后续由业务服务读写并更新文档修改时间。
+
+```powershell
+psql --dbname "$env:DATABASE_URL" --set=ON_ERROR_STOP=1 --file=database/migrations/001_initial.sql
+```
