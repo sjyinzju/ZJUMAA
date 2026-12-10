@@ -12,6 +12,8 @@ type Exhibit = {
   kind: 'object' | 'painting'
   support: 'plinth' | 'pins' | 'wedge' | 'scroll'
   span: number // longest object dimension, or mounted scroll height, in metres
+  focusScale?: number // relative to the shared close-up framing
+  focusLift?: number // fraction of the viewport height
   base: XYZ
   place: [number, number] // x, z on the public circulation plan
   eye: XYZ
@@ -20,7 +22,7 @@ type Exhibit = {
 export const exhibits: Exhibit[] = [
   {
     file: 'goose', name: '战国雁形尊', kind: 'object', support: 'plinth',
-    span: 0.43, base: [0.75, 0.95, 0.65], place: [2.4, -8], eye: [-0.65, 1.5, -9.4],
+    span: 0.43, focusLift: 0.04, base: [0.75, 1.00, 0.65], place: [2.4, -8], eye: [-0.65, 1.5, -9.4],
     text: '一只雁低首而立，扁喙前探，双足托起浑圆的器腹。匠人把盛酒的器身藏进鸟的轮廓，双翼顺着背盖向尾端收拢。沿盖缘细看，羽纹、环钮与合缝各有位置，鸟的形态和器的用途在此相合。',
   },
   {
@@ -30,7 +32,7 @@ export const exhibits: Exhibit[] = [
   },
   {
     file: 'jue', name: '兽面纹爵', kind: 'object', support: 'plinth',
-    span: 0.27, base: [0.68, 0.98, 0.59], place: [2.35, -21.6], eye: [-0.5, 1.52, -19.6],
+    span: 0.24, focusScale: 0.89, base: [0.68, 0.98, 0.59], place: [2.35, -21.6], eye: [-0.5, 1.52, -19.6],
     text: '从侧面看，长流与尖尾在器口两端伸展，两柱立在口沿之上。视线往下，器身收成三足，侧面伸出弧形的鋬。腹部的纹带随器身转折，兽面的双眼在青铜深浅交错的表面浮现。',
   },
   {

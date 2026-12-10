@@ -258,14 +258,14 @@ function draw(time: number) {
     const nx = narrow ? 0 : 0.36
     const closeWidth = Math.min(0.89, 0.95 - Math.abs(nx))
     const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * closeWidth / width)
-    const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom)
+    const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom) * (station.focusScale ?? 1)
     const projectedHeight = scale * a.size.y / frustumH
     const restY = narrow ? Math.min(-0.2, whole * a.size.y / frustumH - 0.69)
       : wideObject ? whole * a.size.y / frustumH - 0.79 : -0.055
     // At magnification, move the top and bottom edges through the viewport in reading order.
     const scan = ease(range(q, 0.42, 0.83))
     const readingHeight = narrow ? Math.min(0.62, projectedHeight * 0.76) : 0.84
-    const ny = restY * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - readingHeight)
+    const ny = (restY + 2 * (station.focusLift ?? 0)) * (1 - zoom) + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - readingHeight)
     desired.set(nx * viewingDepth * fov * camera.aspect, ny * viewingDepth * fov, -viewingDepth)
     camera.localToWorld(desired)
     a.pivot.position.lerpVectors(a.home, desired, blend)
