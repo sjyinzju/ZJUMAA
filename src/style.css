@@ -1,17 +1,17 @@
 @font-face {
   font-family: Museum;
-  src: url('/fonts/museum-regular.woff2') format('woff2');
+  src: url('./fonts/museum-regular.woff2') format('woff2');
   font-weight: 400;
   font-display: block;
 }
 @font-face {
   font-family: Museum;
-  src: url('/fonts/museum-bold.woff2') format('woff2');
+  src: url('./fonts/museum-bold.woff2') format('woff2');
   font-weight: 700;
   font-display: block;
 }
 :root {
-  font-family: Museum, serif;
+  font-family: Museum, 'Noto Serif SC', 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
   font-synthesis: none;
   background: #e7e3d9;
   scrollbar-width: none;

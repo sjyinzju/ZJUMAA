@@ -10,13 +10,15 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument("font", nargs="?", default="C:/Windows/Fonts/NotoSerifSC-VF.ttf")
 args = parser.parse_args()
-text = (root / "src/copy.ts").read_text(encoding="utf-8")
-out = root / "public/fonts"
+sources = [root / "index.html", root / "src/copy.ts", *(root / "src").glob("quiz*.ts")]
+text = "".join(source.read_text(encoding="utf-8") for source in sources)
+codepoints = set(range(32, 127)) | {ord(char) for char in text if ord(char) >= 127}
+out = root / "src/fonts"
 out.mkdir(parents=True, exist_ok=True)
 for weight, label in [(400, "regular"), (700, "bold")]:
     font = TTFont(args.font)
     cutter = subset.Subsetter()
-    cutter.populate(text="".join(ch for ch in text if ord(ch) > 127) + " ZJUMAA")
+    cutter.populate(unicodes=codepoints)
     cutter.subset(font)
     instantiateVariableFont(font, {"wght": weight}, inplace=True)
     font.flavor = "woff2"

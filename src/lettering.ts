@@ -17,6 +17,8 @@ import {
 import { exhibits, introduction, invitation, monogram, museumName } from './copy'
 import { idle } from './idle'
 
+const fontFamily = getComputedStyle(document.documentElement).fontFamily
+
 // Both passes use the same release field in CSS pixels. Reversing the scroll
 // reconstructs the same strokes, even after skipping over a whole chapter.
 const releaseField = `
@@ -51,7 +53,7 @@ function drawBlock(index: number, size: Layout, dpr: number) {
   const el = document.createElement('canvas')
   const ctx = el.getContext('2d', { willReadFrequently: true })!
   function font(weight: number, px: number, spacing: number) {
-    ctx.font = `${weight} ${px}px Museum`
+    ctx.font = `${weight} ${px}px ${fontFamily}`
     ctx.letterSpacing = `${spacing}px`
     ctx.textBaseline = 'top'
   }
