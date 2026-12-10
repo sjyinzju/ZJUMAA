@@ -69,10 +69,40 @@ button, a {
   letter-spacing: -.017em;
   line-height: 1.18;
 }
+#approach {
+  display: inline-flex;
+  align-items: center;
+  gap: .75rem;
+  min-height: 2.75rem;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--museum-accent);
+  background: none;
+  color: var(--museum-ink);
+  font: inherit;
+  font-size: clamp(1.05rem, 1.55vw, 1.3rem);
+  pointer-events: auto;
+  cursor: pointer;
+}
+#approach span, #approach:hover {
+  color: var(--museum-accent);
+}
+#entrance-menu {
+  position: fixed;
+  top: clamp(1rem, 31vh, calc(100vh - min(25rem, 63vh)));
+  left: clamp(1.25rem, 7.3vw, 10rem);
+  right: 1.25rem;
+  opacity: 0;
+  pointer-events: none;
+}
+.poster-only #entrance-menu {
+  opacity: 1;
+}
 #portal-nav {
   display: grid;
   width: max-content;
   max-width: 100%;
+  row-gap: .5rem;
 }
 #portal-nav :is(a, button) {
   display: flex;
@@ -85,7 +115,7 @@ button, a {
   background: none;
   color: inherit;
   font: inherit;
-  font-size: clamp(1.03rem, 1.55vw, 1.45rem);
+  font-size: clamp(1.2rem, 1.8vw, 1.7rem);
   letter-spacing: .035em;
   text-decoration: none;
   pointer-events: auto;
@@ -101,7 +131,11 @@ button, a {
 #portal-nav button {
   font-weight: 700;
 }
-#portal-hero[inert] #portal-nav * {
+#portal-nav button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+#portal-hero[inert] #approach, #entrance-menu[inert] #portal-nav * {
   pointer-events: none;
 }
 .site-bar {
@@ -144,12 +178,15 @@ button, a {
   #portal-hero h1 span {
     display: block;
   }
+  #entrance-menu {
+    top: clamp(2rem, 13vh, 7.5rem);
+  }
   #portal-nav {
     row-gap: .4rem;
   }
 }
 @media (max-height: 530px) {
-  #portal-hero {
+  #portal-hero, #entrance-menu {
     top: max(.9rem, 4vh);
   }
   #portal-hero h1 {

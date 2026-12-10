@@ -11,17 +11,18 @@ import { Compositor } from './compositor'
 import { exhibits } from './copy'
 import { PageDissolve } from './dissolve'
 import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, entranceTime, entryButtonStop, quizEntrance, range, routeScreens, stations } from './route'
+import { cameraAt, clamp, ease, entranceMenuStop, entranceTime, entryButtonStop, quizEntrance, range, routeScreens, stations } from './route'
 import { makeWorld } from './world'
 import { preparePool } from './pool'
 import { idle } from './idle'
 import { connectQuiz } from './quiz'
 
-export function startExhibition(root: HTMLElement, hero: HTMLElement) {
+export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMenu: HTMLElement) {
   const canvas = root.querySelector<HTMLCanvasElement>('#gallery')!
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' })
   root.style.setProperty('--route-screens', String(routeScreens))
   const arrival = root.querySelector<HTMLPictureElement>('#arrival')!
+  const approach = root.querySelector<HTMLButtonElement>('#approach')!
   const enter = root.querySelector<HTMLButtonElement>('#enter')!
   const enterQuiz = root.querySelector<HTMLButtonElement>('#enter-quiz')!
   connectQuiz(enterQuiz)
@@ -71,8 +72,10 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
     cacheRevision = -1,
     cacheShadow = false
   let museumReady = false
+  let loadFailed = false
   let lastPrefetch = ''
   let direction = 1
+  let focusEntry = false
   let exit: { effect: PageDissolve; start?: number; resolve: () => void } | undefined
   let updatePool: ReturnType<typeof preparePool>
   world.architecture
@@ -92,11 +95,14 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
     .catch((error) => {
       console.error('Museum load failed', error)
       if (museumReady) return
+      loadFailed = true
+      enter.disabled = true
       const retry = document.createElement('button')
       retry.className = 'retry-load'
       retry.textContent = '重新载入展览'
       retry.onclick = () => location.reload()
       root.append(retry)
+      wake()
     })
 
   function wake() {
@@ -108,6 +114,13 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
     exit.effect.dispose()
     exit.resolve()
     exit = undefined
+  }
+
+  function setOverlay(element: HTMLElement, opacity: number) {
+    const value = String(opacity)
+    if (element.style.opacity !== value) element.style.opacity = value
+    const inert = opacity < 0.25
+    if (element.inert !== inert) element.inert = inert
   }
   function resize() {
     w = canvas.clientWidth
@@ -227,9 +240,14 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
         ? ease(local / 0.155) * (1 - ease((local - 0.835) / 0.165))
         : 0
     const q = range(local, 0.155, 0.835)
-    const menuOpacity = 1 - ease(range(entry, 0.002, 0.048))
-    if (hero.style.opacity !== String(menuOpacity)) hero.style.opacity = String(menuOpacity)
-    hero.inert = menuOpacity < 0.2
+    const openingOpacity = loadFailed ? 0 : 1 - ease(range(entry, 0.003, 0.059))
+    const menuOpacity = loadFailed ? 1 : ease(range(entry, 0.065, 0.093)) * (1 - ease(range(entry, 0.143, 0.178)))
+    setOverlay(hero, openingOpacity)
+    setOverlay(entranceMenu, menuOpacity)
+    if (focusEntry && menuOpacity > 0.98) {
+      enter.focus({ preventScroll: true })
+      focusEntry = false
+    }
 
     if (active !== index || blend === 0) {
       if (active !== -1) {
@@ -317,7 +335,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
       grab.style.display = 'none'
       renderer.clear()
       if (museumReady) renderer.render(world.scene, camera)
-      view.render(renderer, 0, menuOpacity, 0)
+      view.render(renderer, 0, openingOpacity + menuOpacity, Number(menuOpacity > 0))
     }
     if (station && blend > 0.999 && q > 0 && q < 1) {
       const reveal = ease(range(q, 0, painting ? 0.12 : 1 / 3))
@@ -328,7 +346,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
     if (enterQuiz.hidden === showQuiz) enterQuiz.hidden = !showQuiz
     if (museumReady && arrival.isConnected) arrival.remove()
     if (exit) {
-      if (exit.effect.capture(renderer, hero, arrival.isConnected ? arrival.querySelector('img') ?? undefined : undefined)) {
+      if (exit.effect.capture(renderer, entranceMenu, arrival.isConnected ? arrival.querySelector('img') ?? undefined : undefined)) {
         root.classList.add('leaving')
         exit.start = 0
         exit.effect.render(renderer, 0)
@@ -344,9 +362,16 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
     return index < 0 ? stations.length - 1 : index
   }
 
-  enter.addEventListener('click', () =>
-    window.scrollTo({ top: entryButtonStop * maxScroll, behavior: media.matches ? 'instant' : 'smooth' }),
-  )
+  function scrollToStage(progress: number, instant = false) {
+    const scrollRange = Math.max(0, root.offsetHeight - window.innerHeight)
+    window.scrollTo({ top: progress * scrollRange, behavior: instant || media.matches ? 'instant' : 'smooth' })
+  }
+
+  approach.addEventListener('click', (event) => {
+    focusEntry = event.detail === 0
+    scrollToStage(entranceMenuStop)
+  })
+  enter.addEventListener('click', () => scrollToStage(entryButtonStop))
   window.addEventListener(
     'scroll',
     () => {
@@ -378,10 +403,15 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement) {
   wake()
 
   return {
-    resume() {
+    resume(atMenu = false) {
+      if (root.hidden) return
       root.classList.remove('leaving')
       requestedResize = true
-      p = target = 0
+      focusEntry = false
+      p = target = atMenu ? entranceMenuStop : 0
+      scrollToStage(target, true)
+      setOverlay(hero, Number(!loadFailed && (!atMenu || !museumReady)))
+      setOverlay(entranceMenu, Number(loadFailed || (atMenu && museumReady)))
       wake()
     },
     dissolve() {

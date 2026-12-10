@@ -20,7 +20,7 @@
   height: 100%;
   touch-action: pan-y;
 }
-#exhibition.leaving :is(#portal-hero, #arrival, .retry-load) {
+#exhibition.leaving :is(#portal-hero, #entrance-menu, #arrival, .retry-load) {
   visibility: hidden;
 }
 .poster-only #gallery {

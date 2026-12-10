@@ -5,6 +5,7 @@ import { currentRole, pageHref, pagesFor } from './portal/routes'
 
 const exhibition = document.querySelector<HTMLElement>('#exhibition')!
 const hero = document.querySelector<HTMLElement>('#portal-hero')!
+const entranceMenu = document.querySelector<HTMLElement>('#entrance-menu')!
 const navigation = document.querySelector<HTMLElement>('#portal-nav')!
 const sitePage = document.querySelector<HTMLElement>('#site-page')!
 const content = document.querySelector<HTMLElement>('#page-body')!
@@ -49,22 +50,27 @@ function showLocation(focus = false, smooth = false) {
   }
 
   if (atEntrance) {
+    const atMenu = focus && history.state?.entranceMenu === true
     if (!tour) {
       const opening = poster.content.cloneNode(true) as DocumentFragment
       const image = opening.querySelector('img')!
       image.addEventListener('load', () => { image.hidden = false }, { once: true })
       exhibition.prepend(opening)
       tour = import('./exhibition')
-        .then(({ startExhibition }) => startExhibition(exhibition, hero))
+        .then(({ startExhibition }) => startExhibition(exhibition, hero, entranceMenu))
         .catch((error) => {
           console.error('Museum load failed', error)
           navigation.querySelector<HTMLButtonElement>('#enter')!.disabled = true
+          hero.hidden = true
+          entranceMenu.inert = false
           exhibition.classList.add('poster-only')
           return undefined
         })
     }
-    if (changed) void tour.then((gallery) => gallery?.resume())
-    if (focus) (returnFocus ?? hero.querySelector('h1'))?.focus({ preventScroll: true })
+    if (changed) void tour.then((gallery) => {
+      gallery?.resume(atMenu)
+      if (focus) (atMenu ? returnFocus ?? navigation.querySelector('a') : hero.querySelector('h1'))?.focus({ preventScroll: true })
+    })
     return
   }
 
@@ -103,11 +109,12 @@ document.addEventListener('click', async (event) => {
     if (location.hash === originalHash && !exhibition.hidden) await gallery?.dissolve()
     departing = false
     if (location.hash !== originalHash) {
-      if (!exhibition.hidden) gallery?.resume()
+      if (!exhibition.hidden) gallery?.resume(true)
       return
     }
+    history.replaceState({ entranceMenu: true }, '')
   }
-  history.pushState(null, '', link.hash)
+  history.pushState(link.hash === pageHref() ? { entranceMenu: true } : null, '', link.hash)
   showLocation(true, !fromEntrance)
 })
 
