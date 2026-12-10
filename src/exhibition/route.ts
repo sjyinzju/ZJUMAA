@@ -29,6 +29,7 @@ export const stations = exhibits.map((exhibit, i) => {
 export const entranceTime = (p: number) => p * 0.282 / stations[0].start
 const entryProgress = (time: number) => time * stations[0].start / 0.282
 export const entranceMenuStop = entryProgress(0.12)
+export const hallStart = entryProgress(0.18)
 export const entryButtonStop = entryProgress(0.225)
 export const routeScreens = Math.ceil(total) + 1
 export const quizEntrance = 1 - doorHold / total
@@ -50,7 +51,7 @@ const legs = [
     look: curve([[-4.6, 4.55, -0.5], [-4.1, 2.9, -0.7], doorway]),
   },
   {
-    from: entryProgress(0.18),
+    from: hallStart,
     to: stations[0].start,
     path: curve([entrance, [0.5, 1.68, 5], [0, 1.64, 0.3], [-0.8, 1.58, -4.2], stations[0].camera]),
     look: curve([doorway, [0, 1.65, -3], [1.4, 1.5, -7], stations[0].aim]),

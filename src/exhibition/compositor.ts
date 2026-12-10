@@ -68,9 +68,6 @@ export class Compositor {
     this.uniforms.texel.value.set(1 / this.target.width, 1 / this.target.height)
     this.uniforms.tall.value = Number(w / h < 0.95 || w < 700)
   }
-  warm(renderer: WebGLRenderer) {
-    return renderer.compileAsync(this.scene, this.camera)
-  }
   render(renderer: WebGLRenderer, amount: number, wash: number, caption: number) {
     if (amount === 0 && wash === 0) return
     this.uniforms.composed.value = Number(amount > 0)

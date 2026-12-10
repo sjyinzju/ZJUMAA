@@ -84,7 +84,7 @@ button, a {
   pointer-events: auto;
   cursor: pointer;
 }
-#approach span, #approach:hover {
+#approach span:last-child, #approach:hover {
   color: var(--museum-accent);
 }
 #entrance-menu {

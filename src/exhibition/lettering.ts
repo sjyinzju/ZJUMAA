@@ -3,7 +3,6 @@ import {
   BufferGeometry,
   CanvasTexture,
   Color,
-  Group,
   LinearFilter,
   Mesh,
   OrthographicCamera,
@@ -42,7 +41,7 @@ function layout(width: number, height: number) {
   return { left, top, block, title, body, leading, narrow }
 }
 
-function drawBlock(index: number, size: Layout, dpr: number) {
+function drawExhibit(index: number, size: Layout, dpr: number) {
   const { block, title, body, leading, narrow } = size
   const el = document.createElement('canvas')
   const ctx = el.getContext('2d', { willReadFrequently: true })!
@@ -75,52 +74,65 @@ function drawBlock(index: number, size: Layout, dpr: number) {
   ctx.fillText(name, 0, 0)
   font(400, body, body * 0.045)
   lines.forEach((row, i) => ctx.fillText(row, 0, bodyY + i * leading))
-  return { el, ctx, height }
+  return { ctx, width: block, height, left: size.left, top: size.top, narrow }
 }
 
-function makeBlock(index: number, w: number, h: number, dpr: number) {
-  const box = layout(w, h)
-  const { el, ctx, height } = drawBlock(index, box, dpr)
-  const tex = new CanvasTexture(el)
-  tex.generateMipmaps = false
-  tex.minFilter = LinearFilter
-  const group = new Group()
-  const uniforms = {
-    mask: { value: tex },
-    size: { value: new Vector2(box.block, height) },
-    reveal: { value: 1 },
-    dust: { value: 0 },
-    ratio: { value: dpr },
-    drift: { value: 1 },
-    ink: { value: new Color('#e5d8b9').convertLinearToSRGB() },
-  }
-  const paper = new ShaderMaterial({
-    transparent: true,
-    depthTest: false,
-    depthWrite: false,
-    uniforms,
-    vertexShader: `varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader: `varying vec2 vUv; uniform sampler2D mask; uniform vec2 size; uniform float reveal,dust;
-    ${releaseField}
-    void main(){
-      vec4 ink=texture2D(mask,vUv);
-      vec2 p=vec2(vUv.x,1.-vUv.y)*size;
-      float show=1.-smoothstep(reveal*1.12-.115,reveal*1.12,p.y/size.y);
-      float fade=1.-smoothstep(release(p,size)-.045,release(p,size)+.045,dust);
-      gl_FragColor=vec4(ink.rgb,ink.a*show*fade);
-    }`,
+// Rasterize only the marked glyphs and rules. The HTML remains the interactive layer.
+function drawPortal(overlay: HTMLElement, dpr: number, narrow: boolean) {
+  const range = document.createRange()
+  const runs = Array.from(overlay.querySelectorAll<HTMLElement>('[data-dissolve-ink]'), (element) => {
+    const style = getComputedStyle(element)
+    const underline = element.dataset.dissolveInk === 'underline'
+    const text = underline ? '' : element.textContent?.trim() ?? ''
+    range.selectNodeContents(element)
+    const rect = text ? range.getBoundingClientRect() : element.getBoundingClientRect()
+    return {
+      text,
+      rect,
+      color: underline ? style.borderBottomColor : text ? style.color : style.backgroundColor,
+      font: `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`,
+      spacing: style.letterSpacing === 'normal' ? '0px' : style.letterSpacing,
+      rule: underline ? parseFloat(style.borderBottomWidth) : 0,
+    }
   })
-  const plane = new Mesh(new PlaneGeometry(box.block, height), paper)
-  plane.position.set(box.block / 2, -height / 2, 0)
-  plane.frustumCulled = false
-  group.add(plane)
+  const left = Math.floor(Math.min(...runs.map(({ rect }) => rect.left))) - 1
+  const top = Math.floor(Math.min(...runs.map(({ rect }) => rect.top))) - 1
+  const width = Math.ceil(Math.max(...runs.map(({ rect }) => rect.right))) - left + 1
+  const height = Math.ceil(Math.max(...runs.map(({ rect }) => rect.bottom))) - top + 1
+  const el = document.createElement('canvas')
+  el.width = Math.ceil(width * dpr)
+  el.height = Math.ceil(height * dpr)
+  const ctx = el.getContext('2d', { willReadFrequently: true })!
+  ctx.scale(dpr, dpr)
+  for (const { text, rect, color, font, spacing, rule } of runs) {
+    const x = rect.left - left
+    ctx.fillStyle = color
+    if (text) {
+      ctx.font = font
+      ctx.letterSpacing = spacing
+      const metrics = ctx.measureText(text)
+      const baseline = rect.top + (rect.height + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2
+      ctx.fillText(text, x, baseline - top)
+    } else {
+      ctx.fillRect(x, (rule ? rect.bottom - rule : rect.top) - top, rect.width, rule || rect.height)
+    }
+  }
+  return { ctx, width, height, left, top, narrow }
+}
+
+function makeBlock(raster: ReturnType<typeof drawExhibit>, dpr: number, seed: number) {
+  const { ctx, width, height, left, top, narrow } = raster
+  const el = ctx.canvas
+  const texture = new CanvasTexture(el)
+  texture.generateMipmaps = false
+  texture.minFilter = LinearFilter
   const pixels = ctx.getImageData(0, 0, el.width, el.height).data
   const positions: number[] = []
   const seeds: number[] = []
-  let state = 2026 + index
+  let state = 2026 + seed
   const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
   // Reservoir sampling keeps fine characters represented across the full block.
-  const limit = box.narrow ? 2100 : 3500
+  const limit = narrow ? 2100 : 3500
   let samples = 0
   const step = Math.max(1, Math.round(dpr * 1.6))
   for (let y = 0; y < el.height; y += step) {
@@ -135,14 +147,57 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
       seeds[slot] = random()
     }
   }
-  const geo = new BufferGeometry()
-  geo.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
-  geo.setAttribute('seed', new BufferAttribute(new Float32Array(seeds), 1))
-  const mist = new ShaderMaterial({
+  const geometry = new BufferGeometry()
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(positions), 3))
+  geometry.setAttribute('seed', new BufferAttribute(new Float32Array(seeds), 1))
+  return { texture, geometry, width, height, left, top }
+}
+
+type TextSource = number | HTMLElement
+
+export class Lettering {
+  private scene = new Scene()
+  private camera = new OrthographicCamera(0, 1, 0, -1, 0.1, 3)
+  private blocks = new Map<TextSource, ReturnType<typeof makeBlock>>()
+  private ready = false
+  private width = 0
+  private height = 0
+  private ratio = 1
+  private generation = 0
+  private reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  private portalInk = new Color('#594d3d').convertLinearToSRGB()
+  private exhibitInk = new Color('#e5d8b9').convertLinearToSRGB()
+  private uniforms = {
+    mask: { value: null as CanvasTexture | null },
+    size: { value: new Vector2() },
+    reveal: { value: 1 },
+    dust: { value: 0 },
+    ratio: { value: 1 },
+    drift: { value: 1 },
+    opacity: { value: 1 },
+    ink: { value: this.exhibitInk },
+  }
+  private plane = new Mesh(new PlaneGeometry(1, 1), new ShaderMaterial({
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    uniforms,
+    uniforms: this.uniforms,
+    vertexShader: `varying vec2 vUv; void main(){vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader: `varying vec2 vUv; uniform sampler2D mask; uniform vec2 size; uniform float reveal,dust,opacity;
+    ${releaseField}
+    void main(){
+      vec4 ink=texture2D(mask,vUv);
+      vec2 p=vec2(vUv.x,1.-vUv.y)*size;
+      float show=1.-smoothstep(reveal*1.12-.115,reveal*1.12,p.y/size.y);
+      float fade=1.-smoothstep(release(p,size)-.045,release(p,size)+.045,dust);
+      gl_FragColor=vec4(ink.rgb,ink.a*show*fade*opacity);
+    }`,
+  }))
+  private points = new Points(new BufferGeometry(), new ShaderMaterial({
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    uniforms: this.uniforms,
     vertexShader: `attribute float seed; uniform float dust,ratio,drift; uniform vec2 size; varying float alpha,plume;
     ${releaseField}
     void main(){
@@ -158,42 +213,17 @@ function makeBlock(index: number, w: number, h: number, dpr: number) {
       gl_PointSize=ratio*mix(1.4+2.1*seed,6.+11.*t,plume)*(1.-.16*t);
     }`,
     fragmentShader: `uniform vec3 ink; varying float alpha,plume; void main(){float r=length(gl_PointCoord-.5);gl_FragColor=vec4(ink,alpha*(1.-smoothstep(mix(.16,.0,plume),.5,r)));}`,
-  })
-  const points = new Points(geo, mist)
-  points.frustumCulled = false
-  points.renderOrder = 2
-  group.add(points)
-  group.position.set(box.left, -box.top, 0)
-  return {
-    group,
-    uniforms,
-    points,
-    dispose() {
-      plane.geometry.dispose()
-      paper.dispose()
-      geo.dispose()
-      mist.dispose()
-      tex.dispose()
-    },
-  }
-}
+  }))
 
-export class Lettering {
-  private scene = new Scene()
-  private camera = new OrthographicCamera(0, 1, 0, -1, 0.1, 3)
-  private blocks = new Map<number, ReturnType<typeof makeBlock>>()
-  private ready = false
-  private width = 1
-  private height = 1
-  private ratio = 1
-  private generation = 0
-  private reduced = matchMedia('(prefers-reduced-motion: reduce)')
-
-  constructor(wake: () => void) {
+  constructor(private renderer: WebGLRenderer, private overlays: HTMLElement[], wake: () => void) {
     this.camera.position.z = 1
+    this.points.frustumCulled = this.plane.frustumCulled = false
+    this.points.renderOrder = 2
+    this.scene.add(this.plane, this.points)
+    void idle().then(() => renderer.compileAsync(this.scene, this.camera))
     Promise.all([
-      document.fonts.load('700 20px Museum', '战国雁形尊'),
-      document.fonts.load('400 20px Museum', '青铜书画'),
+      document.fonts.load('700 20px Museum', '浙江大学战国雁形尊'),
+      document.fonts.load('400 20px Museum', '走进历史青铜书画'),
     ]).then(() => {
       this.ready = true
       wake()
@@ -201,39 +231,60 @@ export class Lettering {
     })
   }
   resize(w: number, h: number, dpr: number) {
+    if (w === this.width && h === this.height && dpr === this.ratio) return
     this.width = w
     this.height = h
     this.ratio = dpr
     this.camera.right = w
     this.camera.bottom = -h
     this.camera.updateProjectionMatrix()
-    this.blocks.forEach((b) => b.dispose())
+    for (const { texture, geometry } of this.blocks.values()) {
+      texture.dispose()
+      geometry.dispose()
+    }
     this.blocks.clear()
-    this.scene.clear()
     this.generation++
     if (this.ready) void this.prepare()
   }
   private async prepare() {
+    if (!this.width || !this.height) return
     const generation = this.generation
-    for (let i = 0; i < exhibits.length; i++) {
+    for (const key of [...this.overlays, ...exhibits.keys()]) {
       await idle()
       if (generation !== this.generation) return
-      if (!this.blocks.has(i)) this.blocks.set(i, makeBlock(i, this.width, this.height, this.ratio))
+      if (typeof key !== 'number' && !key.getClientRects().length) continue
+      const block = this.block(key)
+      if (typeof key !== 'number') this.renderer.initTexture(block.texture)
     }
   }
-  render(renderer: WebGLRenderer, index: number, reveal: number, dust: number) {
-    if (index < 0 || reveal <= 0 || dust >= 1 || !this.ready) return
+  private block(index: TextSource) {
     let block = this.blocks.get(index)
     if (!block) {
-      block = makeBlock(index, this.width, this.height, this.ratio)
+      const box = layout(this.width, this.height)
+      const raster = typeof index === 'number' ? drawExhibit(index, box, this.ratio) : drawPortal(index, this.ratio, box.narrow)
+      const seed = typeof index === 'number' ? index : this.overlays.indexOf(index) - this.overlays.length
+      block = makeBlock(raster, this.ratio, seed)
       this.blocks.set(index, block)
     }
-    this.scene.add(block.group)
-    block.uniforms.reveal.value = reveal
-    block.uniforms.dust.value = dust
-    block.uniforms.drift.value = this.reduced.matches ? 0.12 : 1
-    block.points.visible = dust > 0
-    renderer.render(this.scene, this.camera)
-    this.scene.remove(block.group)
+    return block
+  }
+  render(source: TextSource, reveal: number, dust: number, opacity = 1) {
+    if (reveal <= 0 || dust >= 1 || !this.ready) return false
+    const { texture, geometry, width, height, left, top } = this.block(source)
+    this.plane.position.set(left + width / 2, -top - height / 2, 0)
+    this.plane.scale.set(width, height, 1)
+    this.points.position.set(left, -top, 0)
+    this.points.geometry = geometry
+    this.points.visible = dust > 0
+    this.uniforms.mask.value = texture
+    this.uniforms.size.value.set(width, height)
+    this.uniforms.reveal.value = reveal
+    this.uniforms.dust.value = dust
+    this.uniforms.ratio.value = this.ratio
+    this.uniforms.drift.value = this.reduced.matches ? 0.12 : 1
+    this.uniforms.opacity.value = opacity
+    this.uniforms.ink.value = typeof source === 'number' ? this.exhibitInk : this.portalInk
+    this.renderer.render(this.scene, this.camera)
+    return true
   }
 }

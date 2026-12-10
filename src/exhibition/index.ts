@@ -11,7 +11,7 @@ import { Compositor } from './compositor'
 import { exhibits } from './copy'
 import { PageDissolve } from './dissolve'
 import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, entranceMenuStop, entranceTime, entryButtonStop, quizEntrance, range, routeScreens, stations } from './route'
+import { cameraAt, clamp, ease, entranceMenuStop, entranceTime, entryButtonStop, hallStart, quizEntrance, range, routeScreens, stations } from './route'
 import { makeWorld } from './world'
 import { preparePool } from './pool'
 import { idle } from './idle'
@@ -22,6 +22,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: 'high-performance' })
   root.style.setProperty('--route-screens', String(routeScreens))
   const arrival = root.querySelector<HTMLPictureElement>('#arrival')!
+  const arrivalImage = arrival.querySelector('img')!
   const approach = root.querySelector<HTMLButtonElement>('#approach')!
   const enter = root.querySelector<HTMLButtonElement>('#enter')!
   const enterQuiz = root.querySelector<HTMLButtonElement>('#enter-quiz')!
@@ -44,7 +45,8 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   renderer.toneMappingExposure = 1.03
   const camera = new PerspectiveCamera(41, 1, 0.05, 230)
   const view = new Compositor()
-  const text = new Lettering(wake)
+  const text = new Lettering(renderer, [hero, entranceMenu], wake)
+  const pageDissolve = new PageDissolve()
   const world = makeWorld(renderer, camera, wake)
   const aim = new Vector3(),
     eye = new Vector3(),
@@ -73,24 +75,17 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     cacheShadow = false
   let museumReady = false
   let loadFailed = false
+  let closeupsWarmed = false
   let lastPrefetch = ''
   let direction = 1
   let focusEntry = false
-  let exit: { effect: PageDissolve; start?: number; resolve: () => void } | undefined
+  let exit: { start?: number; resolve: () => void } | undefined
   let updatePool: ReturnType<typeof preparePool>
   world.architecture
-    .then(async () => {
+    .then(() => {
       updatePool = preparePool(renderer, world.scene, camera)
       museumReady = true
       wake()
-      await idle()
-      renderer.initRenderTarget(view.target)
-      renderer.setRenderTarget(view.target)
-      const compiled = renderer.compileAsync(world.scene, camera)
-      renderer.setRenderTarget(null)
-      await compiled
-      await idle()
-      await view.warm(renderer)
     })
     .catch((error) => {
       console.error('Museum load failed', error)
@@ -111,32 +106,34 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
 
   function finishExit() {
     if (!exit) return
-    exit.effect.dispose()
     exit.resolve()
     exit = undefined
   }
 
-  function setOverlay(element: HTMLElement, opacity: number) {
-    const value = String(opacity)
+  function setOverlay(element: HTMLElement, opacity: number, rasterized = false) {
+    const value = String(rasterized ? 0 : opacity)
     if (element.style.opacity !== value) element.style.opacity = value
     const inert = opacity < 0.25
     if (element.inert !== inert) element.inert = inert
   }
   function resize() {
-    w = canvas.clientWidth
-    h = canvas.clientHeight
+    const width = canvas.clientWidth, height = canvas.clientHeight
     maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
     target = clamp(scrollY / maxScroll)
     const dpr = Math.min(window.devicePixelRatio, 1.5)
-    renderer.setPixelRatio(dpr)
-    renderer.setSize(w, h, false)
+    requestedResize = false
+    if (width === w && height === h && dpr === renderer.getPixelRatio()) return
+    w = width
+    h = height
+    renderer.setDrawingBufferSize(w, h, dpr)
     view.resize(w, h, dpr)
     text.resize(w, h, dpr)
+    pageDissolve.resize(w, h, dpr)
+    if (!media.matches) void idle().then(() => pageDissolve.warm(renderer))
     camera.aspect = w / h
     camera.fov = w / h < 0.95 ? 53 : 40
     camera.updateProjectionMatrix()
     cacheStation = -1
-    requestedResize = false
   }
 
   let pointer = -1
@@ -197,7 +194,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       const progress = (time - exit.start) / 760
       if (progress >= 1) finishExit()
       else {
-        exit.effect.render(renderer, progress)
+        pageDissolve.render(renderer, progress)
         wake()
       }
       return
@@ -205,14 +202,24 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if (requestedResize) resize()
     const dt = Math.min(0.055, Math.max(1 / 240, (time - lastTime) / 1000))
     lastTime = time
-    p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
-    if (Math.abs(p - target) < 0.000012) p = target
+    if (!exit) {
+      p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
+      if (Math.abs(p - target) < 0.000012) p = target
+    }
     const next = stationAt(p)
     const destination = stationAt(target)
     const prefetch = `${next}/${destination}/${direction}`
-    if (museumReady && prefetch !== lastPrefetch) {
+    if (museumReady && !exit && target >= hallStart && prefetch !== lastPrefetch) {
       lastPrefetch = prefetch
       world.preload(next, destination, direction)
+      if (!closeupsWarmed) {
+        closeupsWarmed = true
+        void idle().then(() => {
+          renderer.setRenderTarget(view.target)
+          void renderer.compileAsync(world.scene, camera)
+          renderer.setRenderTarget(null)
+        })
+      }
     }
     cameraAt(p, eye, aim)
     const entry = entranceTime(p)
@@ -240,14 +247,10 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
         ? ease(local / 0.155) * (1 - ease((local - 0.835) / 0.165))
         : 0
     const q = range(local, 0.155, 0.835)
-    const openingOpacity = loadFailed ? 0 : 1 - ease(range(entry, 0.003, 0.059))
-    const menuOpacity = loadFailed ? 1 : ease(range(entry, 0.065, 0.093)) * (1 - ease(range(entry, 0.143, 0.178)))
-    setOverlay(hero, openingOpacity)
-    setOverlay(entranceMenu, menuOpacity)
-    if (focusEntry && menuOpacity > 0.98) {
-      enter.focus({ preventScroll: true })
-      focusEntry = false
-    }
+    const openingDust = ease(range(entry, 0.003, 0.059))
+    const menuDust = ease(range(entry, 0.143, 0.178))
+    const openingOpacity = loadFailed ? 0 : 1 - openingDust
+    const menuOpacity = loadFailed ? 1 : ease(range(entry, 0.065, 0.093)) * (1 - menuDust)
 
     if (active !== index || blend === 0) {
       if (active !== -1) {
@@ -340,18 +343,28 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if (station && blend > 0.999 && q > 0 && q < 1) {
       const reveal = ease(range(q, 0, painting ? 0.12 : 1 / 3))
       const dust = ease(range(q, painting ? 0.22 : 0.5, painting ? 0.43 : 11 / 12))
-      text.render(renderer, index, reveal, dust)
+      text.render(index, reveal, dust)
+    }
+    const openingInk = openingDust > 0 && text.render(hero, 1, openingDust)
+    const menuInk = menuDust > 0 && text.render(entranceMenu, 1, menuDust)
+    setOverlay(hero, openingOpacity, openingInk)
+    setOverlay(entranceMenu, menuOpacity, menuInk)
+    if (focusEntry && menuOpacity > 0.98) {
+      enter.focus({ preventScroll: true })
+      focusEntry = false
     }
     const showQuiz = museumReady && p >= quizEntrance
     if (enterQuiz.hidden === showQuiz) enterQuiz.hidden = !showQuiz
     if (museumReady && arrival.isConnected) arrival.remove()
     if (exit) {
-      if (exit.effect.capture(renderer, entranceMenu, arrival.isConnected ? arrival.querySelector('img') ?? undefined : undefined)) {
-        root.classList.add('leaving')
-        exit.start = 0
-        exit.effect.render(renderer, 0)
-        wake()
-      } else finishExit()
+      if (!menuInk && menuOpacity > 0 && !text.render(entranceMenu, 1, 0, menuOpacity)) {
+        finishExit()
+        return
+      }
+      pageDissolve.capture(renderer, museumReady ? undefined : arrivalImage)
+      root.classList.add('leaving')
+      exit.start = 0
+      wake()
       return
     }
     if ((museumReady && p !== target) || waterMoving) wake()
@@ -417,7 +430,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     dissolve() {
       if (media.matches || document.hidden || renderer.getContext().isContextLost()) return
       return new Promise<void>((resolve) => {
-        exit = { effect: new PageDissolve(), resolve }
+        exit = { resolve }
         wake()
       })
     },
