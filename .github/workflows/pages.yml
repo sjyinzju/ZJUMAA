@@ -23,6 +23,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          VITE_WORKBENCH_URL: ${{ vars.ZJUMAA_WORKBENCH_URL || 'https://104-218-100-99.sslip.io/' }}
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:

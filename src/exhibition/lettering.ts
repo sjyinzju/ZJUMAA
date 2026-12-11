@@ -268,6 +268,19 @@ export class Lettering {
     }
     return block
   }
+  refresh(source: HTMLElement) {
+    const block = this.blocks.get(source)
+    block?.texture.dispose()
+    block?.geometry.dispose()
+    this.blocks.delete(source)
+    this.preload(source)
+  }
+  preload(source: HTMLElement) {
+    if (!this.ready || !this.width || this.blocks.has(source)) return
+    void idle().then(() => {
+      if (source.getClientRects().length) this.renderer.initTexture(this.block(source).texture)
+    })
+  }
   render(source: TextSource, reveal: number, dust: number, opacity = 1) {
     if (reveal <= 0 || dust >= 1 || !this.ready) return false
     const { texture, geometry, width, height, left, top } = this.block(source)

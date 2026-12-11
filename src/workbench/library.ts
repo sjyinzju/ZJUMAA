@@ -1,0 +1,148 @@
+import type { CloudDocument, Folder, FolderContents } from '../../shared/workbench'
+import { renderDocument, showDocumentSection } from '../documents/document'
+import { api, apiUrl, type WorkbenchContext } from './api'
+import { button, confirmAction, displayDate, el, field, link, message, modal, page, rowsTable, value, workForm } from './ui'
+
+const folderHref = (id: string) => `#/knowledge/folder/${id}`
+const docHref = (id: string) => `#/knowledge/document/${id}`
+
+function askName(title: string, name: string, apply: (name: string) => Promise<void>, max = 120) {
+  modal(title,(dialog) => workForm([field({ name:'name',label:'名称',value:name,max })],'保存',async (data) => {
+    await apply(value(data,'name'))
+    dialog.close()
+  }))
+}
+
+function controlRow(...controls: Node[]) {
+  const row = el('div','work-actions')
+  row.append(...controls)
+  return row
+}
+
+function listFolders(roots: Folder[]) {
+  const frame = page('知识库')
+  const list = el('div','work-library-grid')
+  for (const root of roots) {
+    const item = link(root.name,folderHref(root.id),'work-card work-folder-link')
+    if (root.canEdit && root.ownerUid) item.append(el('span','work-tag','我的文件夹'))
+    list.append(item)
+  }
+  frame.append(list)
+  return frame
+}
+
+async function openFolder(id: string, ctx: WorkbenchContext) {
+  const { folder, path, folders, documents, attachments } = await api<FolderContents>(`library/folders/${encodeURIComponent(id)}`,{ signal:ctx.signal })
+  const frame = page(folder.name)
+  const breadcrumb = el('nav','work-breadcrumb')
+  breadcrumb.setAttribute('aria-label','文件夹路径')
+  breadcrumb.append(link('知识库','#/knowledge'))
+  for (const item of path) breadcrumb.append(el('span','','/'),item.id === folder.id ? el('span','',item.name) : link(item.name,folderHref(item.id)))
+  frame.prepend(breadcrumb)
+  const collection = `library/folders/${folder.id}`
+  const reload = () => ctx.go(location.hash,true)
+  if (folder.canEdit) {
+    const newFolder = button('新建文件夹',() => askName('新建文件夹','',async (name)=>{
+      await api(`${collection}/folders`,{method:'POST',data:{name}})
+      reload()
+    }))
+    const newDoc = button('新建文档',()=>askName('新建文档','',async (title)=>{
+      const created = await api<{ id:string }>(`${collection}/documents`,{method:'POST',data:{title}})
+      ctx.go(docHref(created.id))
+    }),'work-button work-primary')
+    const upload = button('上传附件',()=>modal('上传附件',(dialog)=>workForm([
+      field({name:'file',label:'文件',type:'file',accept:'.doc,.docx,.xlsx,.pdf,.png,.jpg,.jpeg'}),
+    ],'上传',async (data)=>{ await api(`${collection}/attachments`,{method:'POST',data}); dialog.close(); reload() })))
+    frame.append(controlRow(newDoc,newFolder,upload))
+  }
+  const folderRows = folders.map((item) => [link(item.name,folderHref(item.id),'work-text-link'),'文件夹','—',folder.canEdit ? controlRow(
+    button('重命名',()=>askName('重命名文件夹',item.name,async (name)=>{
+      await api(`library/folders/${item.id}`,{method:'PATCH',data:{name}}); reload()
+    }),'work-button work-small'),
+    button('删除',()=>confirmAction('删除空文件夹','删除',async ()=>{
+      await api(`library/folders/${item.id}`,{method:'DELETE'}); reload()
+    }),'work-button work-small'),
+  ) : ''])
+  const docRows = documents.map((item) => [link(item.title,docHref(item.id),'work-text-link'),'云文档',displayDate(item.updatedAt),folder.canEdit
+    ? button('删除',()=>confirmAction(`删除《${item.title}》`,'删除',async ()=>{
+      await api(`library/documents/${item.id}`,{method:'DELETE'}); reload()
+    }),'work-button work-small') : ''])
+  const fileRows = attachments.map((item) => {
+    const download = link('下载',apiUrl(`library/attachments/${item.id}/download`),'work-text-link')
+    download.download = item.name
+    const controls = controlRow(download)
+    if (folder.canEdit) controls.append(button('重命名',()=>askName('重命名附件',item.name,async (name)=>{
+      await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
+    },180),'work-button work-small'),button('删除',()=>confirmAction(`删除 ${item.name}`,'删除',async ()=>{
+      await api(`library/attachments/${item.id}`,{method:'DELETE'}); reload()
+    }),'work-button work-small'))
+    const size = item.bytes >= 1024 * 1024 ? `${(item.bytes/1024/1024).toFixed(1)} MB` : `${Math.max(1,Math.ceil(item.bytes/1024))} KB`
+    return [item.name,'附件',size,controls]
+  })
+  const library = el('section','work-section')
+  library.append(rowsTable(['名称','类型','更新或大小','操作'],[...folderRows,...docRows,...fileRows],'这个文件夹暂时为空'))
+  frame.append(library)
+  return frame
+}
+
+async function editorModule() {
+  const module = await import('quill')
+  await import('quill/dist/quill.snow.css')
+  return module
+}
+
+async function openDocument(id: string, ctx: WorkbenchContext, params: URLSearchParams) {
+  const [data, { default: Quill }] = await Promise.all([
+    api<CloudDocument>(`library/documents/${encodeURIComponent(id)}`,{ signal:ctx.signal }),editorModule(),
+  ])
+  const frame = el('div','work-cloud')
+  const article = el('article')
+  const nav = el('nav','work-doc-nav')
+  nav.append(link('知识库','#/knowledge'),link('返回文件夹',folderHref(data.folderId)))
+  const title = el('h1','',data.title)
+  const update = el('p','work-meta',`更新于 ${displayDate(data.updatedAt)}`)
+  const editor = el('div','work-editor')
+  article.append(title,update)
+  if (data.canEdit) article.append(workForm([field({name:'title',label:'文档标题',value:data.title,max:120}),editor],'保存文档',async (values,notice)=>{
+    const input = { title:value(values,'title'),body:{ops:quill.getContents().ops},revision:data.revision }
+    const saved = await api<{revision:number;updatedAt:string}>(`library/documents/${data.id}`,{method:'PUT',data:input})
+    data.revision = saved.revision
+    title.textContent = input.title
+    update.textContent = `更新于 ${displayDate(saved.updatedAt)}`
+    updateOutline()
+    message(notice,'已保存')
+  }))
+  else article.append(editor)
+  const quill = new Quill(editor,{
+    theme:'snow', readOnly:!data.canEdit, formats:['header','bold','italic','underline','list','link'],
+    modules:{ toolbar:data.canEdit ? [[{header:[2,false]}],['bold','italic','underline'],[{list:'ordered'},{list:'bullet'}],['link','clean']] : false },
+  })
+  quill.root.setAttribute('aria-label','文档正文')
+  quill.setContents(data.body.ops)
+  const refreshOutline = renderDocument(frame,{ article,navigation:nav,sectionHref:(section)=>`${docHref(data.id)}?section=${section}` })
+  function updateOutline() {
+    quill.root.querySelectorAll('h2').forEach((heading,index) => { heading.id = `document-section-${index+1}` })
+    refreshOutline()
+  }
+  updateOutline()
+  frame.addEventListener('click',(event)=>{
+    const anchor=(event.target as Element).closest<HTMLAnchorElement>('a[data-section]')
+    if (!anchor || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    showDocumentSection(frame,anchor.dataset.section!)?.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  })
+  const section=params.get('section')
+  if (section) requestAnimationFrame(()=>showDocumentSection(frame,section)?.scrollIntoView({block:'start'}))
+  return frame
+}
+
+export async function library(ctx: WorkbenchContext, trail: string[], params: URLSearchParams) {
+  if (trail[0] === 'folder' && trail[1]) return openFolder(trail[1],ctx)
+  if (trail[0] === 'document' && trail[1]) return openDocument(trail[1],ctx,params)
+  const roots = await api<Folder[]>('library',{ signal:ctx.signal })
+  if (trail[0] === 'mine') {
+    const mine = roots.find((root)=>root.ownerUid===ctx.account!.uid)
+    if (mine) return openFolder(mine.id,ctx)
+  }
+  return listFolders(roots)
+}

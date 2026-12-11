@@ -23,7 +23,6 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   root.style.setProperty('--route-screens', String(routeScreens))
   const arrival = root.querySelector<HTMLPictureElement>('#arrival')!
   const arrivalImage = arrival.querySelector('img')!
-  const approach = root.querySelector<HTMLButtonElement>('#approach')!
   const enter = root.querySelector<HTMLButtonElement>('#enter')!
   const enterQuiz = root.querySelector<HTMLButtonElement>('#enter-quiz')!
   connectQuiz(enterQuiz)
@@ -380,10 +379,6 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     window.scrollTo({ top: progress * scrollRange, behavior: instant || media.matches ? 'instant' : 'smooth' })
   }
 
-  approach.addEventListener('click', (event) => {
-    focusEntry = event.detail === 0
-    scrollToStage(entranceMenuStop)
-  })
   enter.addEventListener('click', () => scrollToStage(entryButtonStop))
   window.addEventListener(
     'scroll',
@@ -416,6 +411,13 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   wake()
 
   return {
+    approach(keyboard: boolean) {
+      focusEntry = keyboard
+      scrollToStage(entranceMenuStop)
+    },
+    refreshMenu() {
+      text.refresh(entranceMenu)
+    },
     resume(atMenu = false) {
       if (root.hidden) return
       root.classList.remove('leaving')
@@ -425,6 +427,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       scrollToStage(target, true)
       setOverlay(hero, Number(!loadFailed && (!atMenu || !museumReady)))
       setOverlay(entranceMenu, Number(loadFailed || (atMenu && museumReady)))
+      text.preload(entranceMenu)
       wake()
     },
     dissolve() {

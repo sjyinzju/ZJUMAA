@@ -167,9 +167,20 @@ button, a {
   font-weight: 700;
   letter-spacing: .2em;
 }
-.page-title {
-  margin: clamp(2rem, 7vh, 5rem) clamp(1.2rem, 8vw, 8rem);
-  font-size: clamp(1.8rem, 4vw, 3rem);
+.work-in,
+.work-dialog[open] {
+  animation: surface-in 220ms cubic-bezier(.2, .65, .3, 1) both;
+}
+@keyframes surface-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .work-in, .work-dialog[open] {
+    animation: none;
+  }
 }
 @media (max-width: 700px) {
   #portal-hero h1 {
@@ -198,5 +209,50 @@ button, a {
   }
   #portal-nav {
     row-gap: .2rem;
+  }
+}
+
+#workspace-nav:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: clamp(.8rem, 2.5vw, 2rem);
+  margin-inline: 1rem;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+}
+#workspace-nav :is(a, button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 .15rem;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: none;
+  color: #655e54;
+  font: inherit;
+  font-size: .9rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+#workspace-nav :is(a, button):focus-visible { outline-offset: -3px; }
+#workspace-nav :is(a, button):hover,
+#workspace-nav [aria-current] {
+  color: var(--museum-accent);
+  border-block-end-color: currentColor;
+}
+.workspace-nav-status { color: var(--museum-accent); }
+.workspace-nav-status:empty { display: none; }
+#workspace-nav button:disabled { opacity: .6; }
+
+@media (max-width: 640px) {
+  .has-workspace-nav { --site-bar-height: 6.35rem; }
+  .has-workspace-nav .site-bar { flex-wrap: wrap; }
+  #workspace-nav:not([hidden]) {
+    order: 1;
+    width: 100%;
+    margin: 0;
+    border-top: 1px solid #ded7cb;
   }
 }

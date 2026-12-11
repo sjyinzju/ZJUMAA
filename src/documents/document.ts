@@ -37,26 +37,30 @@ export function renderDocument(container: HTMLElement, options: MuseumDocument) 
   label.textContent = '目录'
   const outlineList = document.createElement('ul')
 
-  for (const heading of options.article.querySelectorAll<HTMLHeadingElement>('h2[id]')) {
-    heading.tabIndex = -1
-    const item = document.createElement('li')
-    const link = document.createElement('a')
-    link.href = options.sectionHref(heading.id)
-    link.dataset.section = heading.id
-    link.textContent = heading.textContent
-    item.append(link)
-    outlineList.append(item)
-  }
-
-  if (outlineList.childElementCount) {
-    outline.append(label, outlineList)
-    layout.append(outline)
-  }
+  outline.append(label, outlineList)
   options.article.classList.add('document-article')
   layout.append(options.article)
   page.append(layout)
   frame.append(page)
   container.replaceChildren(frame)
+
+  function refreshOutline() {
+    outlineList.replaceChildren()
+    for (const heading of options.article.querySelectorAll<HTMLHeadingElement>('h2[id]')) {
+      heading.tabIndex = -1
+      const item = document.createElement('li')
+      const link = document.createElement('a')
+      link.href = options.sectionHref(heading.id)
+      link.dataset.section = heading.id
+      link.textContent = heading.textContent
+      item.append(link)
+      outlineList.append(item)
+    }
+    if (outlineList.childElementCount) layout.prepend(outline)
+    else outline.remove()
+  }
+  refreshOutline()
+  return refreshOutline
 }
 
 export function showDocumentSection(container: HTMLElement, section: string) {
