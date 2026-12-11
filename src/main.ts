@@ -15,6 +15,7 @@ const content = document.querySelector<HTMLElement>('#page-body')!
 const poster = document.querySelector<HTMLTemplateElement>('#arrival-template')!
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 const museumName = document.title
+const navigationType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
 let account: Account | null = null
 let tour: Promise<ReturnType<typeof import('./exhibition').startExhibition> | undefined> | undefined
 let routeRequest: AbortController | undefined
@@ -164,7 +165,8 @@ async function showLocation(focus = false, smooth = false) {
       content.replaceChildren()
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
-    showEntrance(focus && history.state?.entranceMenu === true, changed, focus)
+    const atMenu = history.state?.entranceMenu === true && (focus || navigationType === 'back_forward')
+    showEntrance(atMenu, changed, focus)
     return
   }
 
@@ -262,4 +264,7 @@ hero.querySelector<HTMLButtonElement>('#approach')!.addEventListener('click', as
   if (!exhibition.hidden) gallery?.approach(event.detail === 0)
 })
 window.addEventListener('hashchange', () => void showLocation(true))
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !exhibition.hidden && history.state?.entranceMenu === true) showEntrance(true, true, false)
+})
 void showLocation()
