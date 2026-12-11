@@ -81,6 +81,19 @@ function actionButtons(member: Member, run: (action: MemberAction) => void) {
     button(actionLabels[action], () => run(action), action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
 }
 
+function openMemberActions(member: Member, changed: () => void) {
+  modal(`${member.name} · ${member.uid}`, (dialog) => {
+    const controls = el('div','work-actions')
+    const open = (action: () => void) => {
+      dialog.addEventListener('close', action, { once:true })
+      dialog.close()
+    }
+    controls.append(button('编辑档案',() => open(() => editMember(member,changed)),'work-row-action'),
+      ...actionButtons(member,(action) => open(() => runMemberAction(action,[member],changed))))
+    return controls
+  })
+}
+
 export async function memberDetails(frame: HTMLElement, uid: string, ctx: WorkbenchContext) {
   const { member, history } = await api<{ member: Member; history: Activity[] }>(`team/members/${encodeURIComponent(uid)}`,{ signal:ctx.signal })
   const changed = () => ctx.go(currentHref(),true)
@@ -163,9 +176,9 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
     for (const uid of selected) if (!visibleUids.has(uid)) selected.delete(uid)
     checkBoxes = []
     const rows = visible.map((member) => {
-      const actions = el('div','work-member-row-actions')
-      actions.append(button('编辑',() => editMember(member,changed),'work-row-action'),
-        ...actionButtons(member,(action) => runMemberAction(action,[member],changed)))
+      const actions = button('ⓘ',() => openMemberActions(member,changed),'work-row-action work-member-action')
+      actions.setAttribute('aria-label',`操作 ${member.name}（${member.uid}）`)
+      actions.setAttribute('aria-haspopup','dialog')
       const select = checkBox(`选择 ${member.name}（${member.uid}）`)
       select.value = member.uid
       select.checked = selected.has(member.uid)

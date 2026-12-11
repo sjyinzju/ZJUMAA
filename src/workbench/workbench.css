@@ -342,6 +342,12 @@
   cursor: pointer;
 }
 .work-row-action:hover { text-decoration: underline; text-underline-offset: .22em; }
+.work-member-action {
+  min-inline-size: 2.25rem;
+  min-block-size: 2rem;
+  font-size: 1.13rem;
+}
+.work-member-action:hover { color: var(--museum-accent); text-decoration: none; }
 .work-destructive { color: var(--museum-accent); }
 .work-select-member {
   inline-size: 1.1rem;
@@ -358,6 +364,7 @@
 }
 .work-member-table td:first-child { background: var(--museum-paper); }
 .work-member-table tr:nth-child(2n) td:first-child { background: var(--work-surface); }
+.work-member-table :is(th,td):last-child { inline-size: 1%; text-align: center; }
 .work-library-grid .work-folder-link {
   margin: 0;
   color: inherit;
