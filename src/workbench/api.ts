@@ -4,10 +4,13 @@ export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string | undefined, message: string) { super(message) }
 }
 
-export const apiUrl = (path: string) => `/api/${path}`
+const apiOrigin = new URL(import.meta.env.VITE_API_URL || '/',location.origin).origin
+export const crossOriginApi = apiOrigin !== location.origin
 
 async function request(path: string, options: RequestInit) {
-  const response = await fetch(apiUrl(path), options)
+  const response = await fetch(`${apiOrigin}/api/${path}`, {
+    ...options, credentials:crossOriginApi ? 'include' : 'same-origin',
+  })
   if (!response.ok) {
     const error = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null
     throw new ApiError(response.status, error?.code, error?.message ?? '工作台暂时连接不上，请稍后再试')

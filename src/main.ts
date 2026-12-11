@@ -1,7 +1,7 @@
 import './portal/style.css'
 import './exhibition/style.css'
 import { renderAbout, showAboutSection } from './documents/about'
-import { currentHref, pageHref, pagesFor, readRoute, workbenchOrigin } from './portal/routes'
+import { currentHref, pageHref, pagesFor, readRoute } from './portal/routes'
 import { api, ApiError } from './workbench/api'
 import type { Account } from '../shared/workbench'
 
@@ -14,7 +14,6 @@ const workspaceNav = document.querySelector<HTMLElement>('#workspace-nav')!
 const content = document.querySelector<HTMLElement>('#page-body')!
 const poster = document.querySelector<HTMLTemplateElement>('#arrival-template')!
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
-const publicOnly = import.meta.env.MODE === 'public'
 const museumName = document.title
 const navigationType = (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type
 let account: Account | null = null
@@ -43,7 +42,6 @@ function renderEntranceMenu() {
 }
 
 function renderWorkspaceNav(id: string) {
-  if (publicOnly) return
   workspaceNav.replaceChildren()
   workspaceNav.hidden = !account || !id || id === 'about'
   sitePage.classList.toggle('has-workspace-nav', !workspaceNav.hidden)
@@ -138,10 +136,6 @@ async function showLocation(focus = false, smooth = false) {
     route = readRoute()!
   }
   const { href, page, params } = route
-  if (publicOnly && new URL(href, location.href).origin !== location.origin) {
-    location.replace(href)
-    return
-  }
   if (href !== currentHref()) history.replaceState(history.state, '', href)
 
   const nextPage = page?.id ?? ''
@@ -194,15 +188,13 @@ async function showLocation(focus = false, smooth = false) {
     if (page.id === 'exhibitions') {
       const [{ renderExhibitions }, items] = await Promise.all([
         import('./portal/exhibitions'),
-        publicOnly ? [] : api<{ title: string; summary: string }[]>('public/exhibition', { signal }).catch(() => []),
+        api<{ title: string; summary: string }[]>('public/exhibition', { signal }).catch(() => []),
       ])
       view = renderExhibitions(items)
-    } else if (!publicOnly) {
+    } else {
       const [{ workspace }] = await Promise.all([import('./workbench'), session])
       if (signal.aborted) return
       view = await workspace(route, { account, signal, go, setAccount })
-    } else {
-      return
     }
     if (signal.aborted) return
     if (transition) {
@@ -213,7 +205,7 @@ async function showLocation(focus = false, smooth = false) {
     paintedHref = href
   } catch (error) {
     if (signal.aborted) return
-    if (!publicOnly && error instanceof ApiError && error.status === 401) {
+    if (error instanceof ApiError && error.status === 401) {
       setAccount(null)
       go(pageHref('login', { next: href }), true)
       return
@@ -223,7 +215,7 @@ async function showLocation(focus = false, smooth = false) {
     const heading = document.createElement('h1')
     heading.textContent = page.title
     const message = document.createElement('p')
-    message.textContent = !publicOnly && error instanceof ApiError ? error.message : '页面加载失败，请重试'
+    message.textContent = error instanceof ApiError ? error.message : '页面加载失败，请重试'
     const retry = document.createElement('button')
     retry.type = 'button'
     retry.className = 'work-button'
@@ -245,15 +237,14 @@ document.addEventListener('click', async (event) => {
   const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
   if (!link || link.hasAttribute('download') || link.target && link.target !== '_self') return
   const route = readRoute(new URL(link.href))
+  if (!route) return
   const fromEntrance = exhibition.contains(link)
-  const handoff = publicOnly && fromEntrance && link.origin === workbenchOrigin()
-  if (!route && !handoff) return
-  const href = route?.href ?? link.href
+  const { href } = route
   event.preventDefault()
   if (departing || href === currentHref()) return
   if (fromEntrance) {
-    if (route?.id === 'exhibitions') void import('./portal/exhibitions').catch(() => {})
-    else if (!publicOnly && route?.id !== 'about') void import('./workbench').catch(() => {})
+    if (route.id === 'exhibitions') void import('./portal/exhibitions').catch(() => {})
+    else if (route.id !== 'about') void import('./workbench').catch(() => {})
     returnFocus = link
     departing = true
     const originalHref = currentHref()
@@ -266,12 +257,11 @@ document.addEventListener('click', async (event) => {
     }
     history.replaceState({ entranceMenu: true }, '')
   }
-  if (handoff) location.assign(href)
-  else go(href, false, !fromEntrance)
+  go(href, false, !fromEntrance)
 })
 
 renderEntranceMenu()
-const session = publicOnly ? undefined : api<{ account: Account | null }>('session', { signal: AbortSignal.timeout(7000) })
+const session = api<{ account: Account | null }>('session', { signal: AbortSignal.timeout(7000) })
   .then(({ account }) => setAccount(account))
   .catch(() => {})
 hero.querySelector<HTMLButtonElement>('#approach')!.addEventListener('click', async (event) => {

@@ -1,18 +1,7 @@
-FROM node:24-alpine AS dependencies
+FROM node:24-alpine AS backend-dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
-
-FROM dependencies AS backend-dependencies
-RUN npm prune --omit=dev
-
-FROM dependencies AS frontend
-COPY index.html vite.config.ts tsconfig.json ./
-COPY src ./src
-COPY shared ./shared
-COPY server ./server
-COPY public ./public
-RUN npm run build
+RUN npm ci --omit=dev
 
 FROM node:24-alpine AS backend
 WORKDIR /app
@@ -26,5 +15,4 @@ USER node
 CMD ["node", "server/index.ts"]
 
 FROM caddy:2-alpine AS gateway
-COPY --from=frontend /app/dist /srv/web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile

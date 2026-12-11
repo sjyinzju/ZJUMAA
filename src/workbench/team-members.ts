@@ -3,7 +3,7 @@ import { canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { activityRecords } from './profile'
-import { button, confirmAction, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
+import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
 import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 const actionLabels = { formalize:'转正', promote:'设为管理员', remove:'删除' } satisfies Record<MemberAction, string>
@@ -76,11 +76,8 @@ async function downloadVolunteerCodes(path: string, uids?: string[]) {
   const summary = response.headers.get(volunteerCodeSummaryHeader)
   if (!summary) throw new Error('Missing volunteer-code export summary')
   if (response.status !== 204) {
-    const url = URL.createObjectURL(await response.blob())
-    const download = link('',url)
-    download.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'volunteer-codes.xlsx'
-    download.click()
-    window.setTimeout(() => URL.revokeObjectURL(url),1000)
+    const filename = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'volunteer-codes.xlsx'
+    await downloadFile(response,filename)
   }
   return JSON.parse(summary) as VolunteerCodeSummary
 }

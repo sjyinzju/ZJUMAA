@@ -24,6 +24,14 @@ export function link(text: string, href: string, className = '') {
   return node
 }
 
+export async function downloadFile(response: Response, filename: string) {
+  const url = URL.createObjectURL(await response.blob())
+  const download = link('',url)
+  download.download = filename
+  download.click()
+  window.setTimeout(() => URL.revokeObjectURL(url),1000)
+}
+
 export function button(text: string, action: () => void, className = 'work-button') {
   const control = el('button', className, text)
   control.type = 'button'

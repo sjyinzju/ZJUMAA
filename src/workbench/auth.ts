@@ -1,6 +1,6 @@
 import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
-import { api, ApiError, type WorkbenchContext } from './api'
+import { api, ApiError, crossOriginApi, type WorkbenchContext } from './api'
 import { el, field, link, page, roleName, value, workForm } from './ui'
 import { wheelField, wheelOptions } from './wheel'
 
@@ -90,9 +90,13 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
       return
     }
     try {
-      const result = await api<{ account: Account }>('login',{ method:'POST',data:{ identifier:value(values,'identifier'),password },signal:ctx.signal })
-      ctx.setAccount(result.account)
-      ctx.go(authorizedDestination(result.account,params),true)
+      const { account } = await api<{ account: Account }>('login',{ method:'POST',data:{ identifier:value(values,'identifier'),password },signal:ctx.signal })
+      if (crossOriginApi) {
+        const session = await api<{ account: Account | null }>('session',{ signal:ctx.signal })
+        if (session.account?.uid !== account.uid) throw new ApiError(403,undefined,'浏览器未能保存登录会话，请更新浏览器后重试。')
+      }
+      ctx.setAccount(account)
+      ctx.go(authorizedDestination(account,params),true)
     } catch (error) {
       if (error instanceof ApiError && error.code === 'pending') return ctx.go(pageHref('pending'),true)
       throw error

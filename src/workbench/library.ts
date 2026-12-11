@@ -1,17 +1,26 @@
 import type { CloudDocument, Folder, FolderContents } from '../../shared/workbench'
 import { renderDocument, showDocumentSection } from '../documents/document'
 import { currentHref, pageHref } from '../portal/routes'
-import { api, apiUrl, type WorkbenchContext } from './api'
-import { button, confirmAction, displayDate, el, field, link, message, modal, operationButton, operationTable, page, value, workForm } from './ui'
+import { api, apiResponse, type WorkbenchContext } from './api'
+import { button, confirmAction, displayDate, downloadFile, el, field, flash, link, message, modal, operationButton, operationTable, page, problem, value, workForm } from './ui'
 
 const folderHref = (id: string) => pageHref('knowledge',{ folder:id })
 const docHref = (id: string) => pageHref('knowledge',{ document:id })
 
-function downloadControl(item: FolderContents['attachments'][number]) {
+function downloadControl(item: FolderContents['attachments'][number], signal: AbortSignal, status: HTMLElement) {
   const path = `library/attachments/${item.id}/download`
-  const anchor = link('下载',apiUrl(path),'work-text-link')
-  anchor.download = item.name
-  return anchor
+  const control = button('下载',async () => {
+    control.disabled = true
+    message(status,'')
+    try {
+      await downloadFile(await apiResponse(path,{ signal }),item.name)
+    } catch (error) {
+      if (!signal.aborted) message(status,problem(error),true)
+    } finally {
+      control.disabled = false
+    }
+  },'work-row-action')
+  return control
 }
 
 function askName(title: string, name: string, apply: (name: string) => Promise<void>, max = 120) {
@@ -82,7 +91,8 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
   const fileRows = attachments.map((item) => {
     const size = item.bytes >= 1024 * 1024 ? `${(item.bytes/1024/1024).toFixed(1)} MB` : `${Math.max(1,Math.ceil(item.bytes/1024))} KB`
     return [item.name,'附件',size,operationButton(item.name,(_dialog,next) => {
-      const controls = controlRow(downloadControl(item))
+      const status = flash()
+      const controls = controlRow(downloadControl(item,ctx.signal,status))
       if (folder.canEdit) controls.append(
         button('重命名',() => next(() => askName('重命名附件',item.name,async (name) => {
           await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
@@ -91,6 +101,7 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
           await api(`library/attachments/${item.id}`,{method:'DELETE'}); reload()
         })),'work-row-action work-destructive'),
       )
+      controls.append(status)
       return controls
     })]
   })

@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields,
   type Account, type Member, type RegistrationChoiceField, type Role, type VolunteerCodeSummary } from '../shared/workbench.ts'
-import { secureCookie, sessionSecret } from './config.ts'
+import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction, type Connection } from './db.ts'
 import { duplicate, HttpError, label, password } from './http.ts'
 import { hasRosterMember, lockMemberRoster } from './roster.ts'
@@ -16,7 +16,15 @@ const siteCookie = {
   name: secureCookie ? '__Host-zjumaa' : 'zjumaa_session',
   options: { path: '/', secure: secureCookie, httpOnly: true, sameSite: 'lax' },
 } as const
+const pagesCookie = {
+  name: '__Host-zjumaa-pages',
+  options: { ...siteCookie.options, secure: true, sameSite: 'none', partitioned: true },
+} as const
 const rate = { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }
+
+function sessionCookie(request: FastifyRequest) {
+  return pagesOrigin && request.headers.origin === pagesOrigin ? pagesCookie : siteCookie
+}
 
 interface ActiveAccount extends Account { id: string; memberId: string | null }
 
@@ -102,7 +110,7 @@ export async function activatePendingAccount(db: Connection, accountId: string, 
   if (!updated.rowCount) throw new HttpError(409, '这条注册申请已更新')
 }
 
-async function startSession(reply: FastifyReply, account: AccountRow) {
+async function startSession(request: FastifyRequest, reply: FastifyReply, account: AccountRow) {
   const token = randomBytes(32).toString('base64url')
   const active = await transaction(async (db) => {
     const memberId = account.member_id
@@ -117,13 +125,13 @@ async function startSession(reply: FastifyReply, account: AccountRow) {
     await db.query("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,now() + interval '30 days')", [tokenHash(token), account.id])
     return user
   })
-  const { name, options } = siteCookie
+  const { name, options } = sessionCookie(request)
   reply.setCookie(name, token, { ...options, maxAge: lifetime })
   return active
 }
 
 async function session(request: FastifyRequest, reply: FastifyReply) {
-  const { name, options } = siteCookie
+  const { name, options } = sessionCookie(request)
   const token = request.cookies[name]
   if (!token) return null
   const digest = tokenHash(token)
@@ -271,12 +279,12 @@ export function authRoutes(app: FastifyInstance) {
     if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
     if (row.state === 'rejected') throw new HttpError(403, '注册申请未通过，可以重新注册')
     if (row.state === 'pending') throw new HttpError(403, '暂未审核通过', 'pending')
-    const active = await startSession(reply, row)
+    const active = await startSession(request, reply, row)
     return { account: publicAccount(accountView(active)) }
   })
 
   app.post('/logout', async (request, reply) => {
-    const { name, options } = siteCookie
+    const { name, options } = sessionCookie(request)
     const token = request.cookies[name]
     if (token) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [tokenHash(token)])
     reply.clearCookie(name, options)
@@ -303,7 +311,7 @@ export function authRoutes(app: FastifyInstance) {
       throw error
     }
     if (changes.newPassword) {
-      const { name, options } = siteCookie
+      const { name, options } = sessionCookie(request)
       reply.clearCookie(name, options)
     }
     return { loginAgain: Boolean(changes.newPassword) }

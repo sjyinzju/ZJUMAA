@@ -18,8 +18,6 @@ const teamPage = { id: 'team', title: '团队管理' }
 const pending = { id: 'pending', title: '注册审核' }
 const pages = [...publicPages, ...accountPages, ...volunteerPages, teamPage, pending]
 export const pageIds = pages.map(({ id }) => id)
-export const publicPageIds = publicPages.map(({ id }) => id)
-declare const __WORKBENCH_ORIGIN__: string
 
 export function pagesFor(role: Role | 'anonymous') {
   if (role === 'admin') return [...publicPages, ...volunteerPages, teamPage]
@@ -30,12 +28,8 @@ export function pagesFor(role: Role | 'anonymous') {
 
 export function pageHref(id = '', params?: URLSearchParams | Record<string, string>) {
   const query = new URLSearchParams(params).toString()
-  const origin = workbenchOrigin()
-  const base = origin && id && !publicPageIds.includes(id) ? origin + '/' : import.meta.env.BASE_URL
-  return base + id + (query ? '?' + query : '')
+  return import.meta.env.BASE_URL + id + (query ? '?' + query : '')
 }
-
-export const workbenchOrigin = () => __WORKBENCH_ORIGIN__
 
 export const currentHref = () => location.pathname + location.search + location.hash
 
