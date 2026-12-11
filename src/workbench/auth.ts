@@ -28,7 +28,6 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
   const title = registering ? '注册' : '登录'
   const frame = page(title)
   frame.classList.add('work-auth')
-  if (registering) frame.classList.add('work-register')
   const grid = el('div','work-auth-grid')
   const panel = el('div','work-auth-panel')
   const choices = el('nav','work-tabs')
