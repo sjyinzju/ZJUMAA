@@ -2,7 +2,7 @@
 
 向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
-工作台支持游客注册和账号管理。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[工作台](https://104-218-100-99.sslip.io/#/login)
+工作台支持游客注册和账号管理。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
 
 ## 本地运行
 
@@ -22,13 +22,13 @@ PUBLIC_URL=http://localhost:5173
 DEV_ORIGIN=http://localhost:5173
 ```
 
-`npm run build` 执行前后端类型检查并构建站点。`npm run preview` 用于预览静态产物。馆情页面可通过 `#/about/architecture` 直达章节。
+`npm run build` 执行前后端类型检查并构建站点。`npm run preview` 用于预览静态产物。馆情页面可通过 `/about?section=architecture` 直达章节。
 
 ## 名单、账号与文档
 
 - 名单支持 `.xlsx`。按姓名、部门和批次匹配，保存正式／实习状态及管理员标记。原 UID 例如 1 对应 `100001`。重复导入保留已有档案，冲突记录可在团队管理中处理。
 - 本机运行 `npm run data -- import "名单文件绝对路径"`。已获授权的部署也可通过管理页面导入。
-- 为尚未绑定的管理员运行 `npm run data -- invite <六位UID>` 生成个人认领链接。链接通过私下渠道交给本人使用。其他成员可通过团队管理签发邀请，也可由管理员审核原注册记录。
+- 为尚未绑定的管理员运行 `npm run data -- invite <六位UID>` 生成个人认领链接。邀请凭证留在链接的浏览器片段中，链接通过私下渠道交给本人使用。其他成员可通过团队管理签发邀请，也可由管理员审核原注册记录。
 - 文件夹、正文、修订号和附件元数据存于 PostgreSQL。Quill 在打开云文档时加载。附件存于私有目录，下载由 API 校验会话。
 
 ## 项目结构
@@ -44,7 +44,9 @@ DEV_ORIGIN=http://localhost:5173
 
 ## 发布与备份
 
-公开展馆由 GitHub Actions 从 `main` 构建到 Pages，使用相对资源路径。Pages 通过 `VITE_WORKBENCH_URL` 把认证入口链接到 VPS。网站和 API 在 VPS 使用同一个 HTTPS 域名。
+GitHub Actions 从 `main` 构建 `/ZJUMAA/` 下的静态前端，为每个栏目生成可直接访问和刷新的入口。旧的 `#/` 链接会切换到新地址。Pages 通过 `VITE_API_URL` 将表单、会话和文件请求直接提交给 VPS 的 HTTPS API，地址栏保持在 Pages。
+
+VPS 通过 `ZJUMAA_PAGES_URL` 指定允许的 Pages 来源。Pages 会话使用分区 HttpOnly Cookie，独立工作台沿用同源会话。浏览器阻止分区会话时，登录页提供独立工作台入口。
 
 VPS 通过 `ssh myvps` 管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。部署环境变量参照 `.env.example`，数据库密码与会话密钥保存在服务端私有 `.env` 中。PostgreSQL 只开放于容器内网。真实名单已在本机导入，VPS 的名单导入在取得馆方授权并确认跨境要求后启用。
 

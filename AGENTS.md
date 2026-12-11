@@ -2,7 +2,7 @@
 
 ## 1. 项目目标与协作方式
 
-在 `E:\ZJUMAA` 建设浙江大学艺术与考古博物馆综合网站。公开门户承载馆情、展览信息和三维参观。工作台承载三类账号、个人中心、志愿者活动、云文档和团队管理。两者共用 Vite 前端，工作台通过同源 Fastify API 连接 PostgreSQL。
+在 `E:\ZJUMAA` 建设浙江大学艺术与考古博物馆综合网站。公开门户承载馆情、展览信息和三维参观。工作台承载三类账号、个人中心、志愿者活动、云文档和团队管理。两者共用 Vite 前端，工作台通过 VPS 的 HTTPS Fastify API 连接 PostgreSQL。
 
 三维展览从馆外连续走入馆内，依次驻足欣赏文物。文物特写由环境、电影黑边、清晰文物分层合成，器物支持自由旋转。以实拍和本项目资料确定内容、建筑及美术风格，参考 Lemo Opuscar 的推进、驻足与叙事节奏。[交互参考](https://lemomo-ai.github.io/lemo-opuscar/zh/)
 
@@ -16,11 +16,11 @@
 
 ### 门户、文档与数据
 
-- 新增栏目时在 `src/portal/routes.ts` 登记，沿用 `#/` 路由、会话角色及 `src/workbench/` 的表单、列表和弹窗。授权集中在 `server/auth.ts`，业务接口按成员及文档所有权校验，前后端数据类型放在 `shared/workbench.ts`。
+- 新增栏目时在 `src/portal/routes.ts` 登记，复用静态入口、会话角色和工作台组件。栏目使用普通路径，子栏目采用查询参数。邀请凭证通过浏览器片段传入，与旧 `#/` 书签一起由路由层兼容。授权集中在 `server/auth.ts`，业务接口校验成员角色和文档所有权。
 - 首页开场保留馆名和「走进历史」。角色菜单放在第一次正门驻足的左侧。继续滚动或点击「进入博物馆」沿原三维路线进馆，其他栏目复用原画布的整页粒子消散。保留片头、正门菜单和展签的字形化尘，角色变化时只刷新菜单的字形缓存。普通栏目和弹窗复用短渐入，支持减少动态效果。直接访问工作台时按需加载业务模块，离开展馆时暂停三维渲染。
 - 馆情和云文档共用正文及可跳转目录。云文档提供可折叠的左侧导航和按需加载的 Quill 编辑器。全体在队账号可读档案库，个人目录由所有者编辑，管理员维护团队知识库。
 - 成员档案与账号分离。游客使用 0 系 UID，志愿者及管理员共享 1 系，保留 Excel 原编号对应关系。组织按部门、批次和正式／实习状态保存。成员认领使用一次性邀请或管理员审核。考核、导览、坐班共享活动和报名表。迁移按 `database/migrations/` 顺序执行。
-- Pages 发布静态展馆并链接到 VPS 工作台。VPS 项目位于 `/srv/zjumaa`，以 Compose 运行 Caddy、Fastify 和内网 PostgreSQL。配置、附件及备份保存在服务端，真实名单保存在本机数据库。取得馆方授权并确认跨境要求后才启用 VPS 的真实名单导入。运行命令与备份位置见 [README.md](README.md)。
+- Pages 发布展馆和工作台前端，账号、数据库和私有附件由 VPS 服务处理。只为配置的 Pages 来源开放跨域 API，使用分区 HttpOnly 会话。VPS 项目位于 `/srv/zjumaa`，以 Compose 运行 Caddy、Fastify 和内网 PostgreSQL。真实名单保存在本机数据库，取得馆方授权并确认跨境要求后才启用 VPS 导入。运行命令与备份位置见 [README.md](README.md)。
 
 ## 2. 资料与证据
 
@@ -96,7 +96,7 @@
 
 ## 7. 轻量前端与性能
 
-前端使用 **Vite + TypeScript + Three.js（WebGLRenderer）**，锁定兼容依赖版本。公开展馆可独立静态运行，认证栏目通过工作台同源 API 操作数据库。GSAP 仅在显著简化实现时采用，滚动沿用浏览器原生机制。文物自由旋转由实时三维实现。[参考站主页引擎](https://github.com/lemomo-ai/lemo-opuscar/blob/main/styleboard/assets/engines.js)
+前端使用 **Vite + TypeScript + Three.js（WebGLRenderer）**，锁定兼容依赖版本。公开展馆可独立静态运行，认证栏目通过 VPS API 操作数据库。GSAP 仅在显著简化实现时采用，滚动沿用浏览器原生机制。文物自由旋转由实时三维实现。[参考站主页引擎](https://github.com/lemomo-ai/lemo-opuscar/blob/main/styleboard/assets/engines.js)
 
 - 一个 Canvas、一个 WebGLRenderer、一个滚动进度源、一个统一调度的 RAF。原生滚动只更新目标值；渲染循环统一计算相机、展品、黑边和文字，不在 wheel 回调里做重工作。
 - 最多一层基于时间差的轻阻尼。滚动停稳且无交互、加载或画面变化时暂停渲染，有需要再唤醒；页面不可见时停渲染。
@@ -126,7 +126,7 @@
 
 只做覆盖实际风险的验证：入口与路线连通、关键镜头构图、器物轮廓与画心可读性、特写破框层级、正反向滚动与拖动衔接、目标设备性能，以及 Pages 子路径资源加载。关键进度截图和短段交互检查足够，不搭建大型测试平台。
 
-公开展馆采用 Vite 静态构建与 GitHub Actions/Pages，认证工作台和 API 同源部署在 VPS。发布前确认仓库子路径仍可加载三维资产，并检查工作台 HTTPS、会话和角色权限。服务器凭证和名单文件单独存放。按用户指定的发布阶段更新线上站点。
+GitHub Actions 发布 Pages 前端，VPS 提供 HTTPS API 及独立工作台。发布前检查仓库子路径的直达入口、三维资源、会话和角色权限。服务器凭证和名单文件单独存放。按用户指定的发布阶段更新线上站点。
 
 ## 9. 三维展览的制作与运行
 
@@ -135,7 +135,7 @@
 **本机与网页入口**
 
 - Node 26.3.0、npm 11.16.0、Git 2.50.1.windows.1、Python 3.11.9、uv 0.11.16、Codex CLI 0.155.1。项目锁定 Three.js / @types/three 0.187.0、Vite 8.4.2、TypeScript 5.9.3。使用 `npm ci` 还原，`npm run dev` 开发，`npm run typecheck` 检查，`npm run build` 构建，`npm run preview` 预览。
-- 单页默认使用相对 base，可用 Vite 的 `--base` 指定前缀。已用现有 Python Playwright 1.60.0 和 Chrome 158 打开生产预览 `/ZJUMAA/`，确认子路径下的 JS 返回 200 且画布取得 WebGL 2。源图在 `photo/`，建筑图纸在 `references/`，高精工程规划在 `source/`；发布目录只取 Vite 生成的 `dist/`。
+- Vite 本地及 VPS 使用根路径，Pages 构建用 `--base=/ZJUMAA/`，各栏目静态入口共用同一构建资源。源图在 `photo/`，建筑图纸在 `references/`，高精工程规划在 `source/`。发布目录取 Vite 生成的 `dist/`。
 - 项目本地 `.agents/skills/` 的四个入口均可读。沿用 `museum-art-director`，用系统 skill-installer 安装 `create-3d-model`（依托 Blender/MCP，参考模块按需打开）、`threejs-asset-pipeline`（GLB 与贴图处理，需要压缩时再用 glTF Transform）及 `threejs-performance`（用 Three.js 自带渲染统计定位瓶颈）。后两者的示例基于 r186。
 - Blender 5.1.2 沿用插件 1.6。本机 Codex 全局 MCP 名为 `blender`，执行 `uvx mcp-for-blender`（本次 2.5.2），连接 `localhost:9876`。启动 Blender 后插件自动监听，新开 Codex 聊天加载该注册。已通过 stdio MCP 读取场景、执行 bpy、用 `look(mode="viewport")` 取图，并看过带网格与选中轮廓的原生视口截图。新服务与旧插件协议版本有差异，上述操作和 GLB 导出在这组版本上均已实测。
 - 在独立临时场景导出边长 1 的 PBR 方块。Chrome 经 `/ZJUMAA/` 请求 GLB 返回 200，GLTFLoader 还原 12 个三角形、标准材质的金属度 0.45 和粗糙度 0.68，WebGL 实际绘出了有色像素。原场景三个对象及选中状态已恢复。
