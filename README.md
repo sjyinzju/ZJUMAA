@@ -2,7 +2,7 @@
 
 向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
-工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和团队知识库，并维护自己的文档。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://104-218-100-99.sslip.io/register) · [登录](https://104-218-100-99.sslip.io/login)
+工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和团队知识库，并维护自己的文档。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
 
 ## 本地运行
 
@@ -47,8 +47,8 @@ DEV_ORIGIN=http://localhost:5173
 
 ## 发布与备份
 
-GitHub Actions 从 `main` 构建 `/ZJUMAA/` 下的公开展馆、馆情和展览信息。登录、注册及工作台在 VPS 同源运行。Pages 的工作台入口和旧书签跳转到 VPS。更换 VPS 域名时，更新 GitHub 仓库变量 `ZJUMAA_WORKBENCH_URL` 和服务器的 `ZJUMAA_HOST`。
+GitHub Actions 从 `main` 将展馆、登录、注册和工作台发布到 GitHub Pages 的 `/ZJUMAA/`。各栏目可直接访问和刷新，VPS 的旧页面地址会跳转到对应的 Pages 地址。浏览器在后台调用 VPS 的 HTTPS API，构建目录只包含静态代码和展馆资源。更换 API 域名时，更新 GitHub 仓库变量 `ZJUMAA_WORKBENCH_URL` 和服务器的 `ZJUMAA_HOST`。
 
-VPS 通过 `ssh myvps` 使用密钥管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。Caddy 接收公网 HTTP 和 HTTPS，Fastify 与 PostgreSQL 位于容器内网。会话使用同源 HttpOnly Cookie，写请求校验来源。数据库密码与会话密钥保存在服务端私有 `.env` 中，名单原件保存在本机。
+VPS 通过 `ssh myvps` 使用密钥管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。Caddy 处理 HTTPS，Fastify 与 PostgreSQL 位于容器内网。API 允许 Pages 的指定来源访问，登录使用分区 HttpOnly Cookie，需要支持分区 Cookie 的浏览器。数据库密码与会话密钥保存在服务端私有 `.env` 中，名单原件保存在本机。
 
 `deploy/backup.sh` 每天北京时间 03:20 运行，短暂停止 API，将 PostgreSQL 数据和附件归档为 `backups/latest.tar.gz`。恢复时将 `database.dump` 交给 `pg_restore` 恢复到空数据库，再恢复同一归档的 `uploads.tar` 并启动 API。恢复后重新登录。
