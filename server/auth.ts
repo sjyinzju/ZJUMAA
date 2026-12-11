@@ -156,11 +156,7 @@ export function authRoutes(app: FastifyInstance) {
   app.get('/registration-options', async () => {
     const fields = registrationChoiceFields.map(({ name }) => name)
     const { rows } = await pool.query<{ field: RegistrationChoiceField; value: string }>(`
-      SELECT field,value FROM (
-        SELECT field,value FROM registration_options
-        UNION SELECT 'department',department FROM members
-        UNION SELECT 'cohort',cohort FROM members
-      ) choices WHERE field=ANY($1::text[])`, [fields])
+      SELECT field,value FROM registration_options WHERE field=ANY($1::text[])`, [fields])
     const choices: Record<string, string[]> = Object.fromEntries(fields.map((field) => [field, []]))
     for (const { field, value } of rows) choices[field].push(value)
     for (const options of Object.values(choices)) options.sort(optionOrder)
