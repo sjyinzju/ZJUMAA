@@ -1,10 +1,34 @@
 import type { CloudDocument, Folder, FolderContents } from '../../shared/workbench'
 import { renderDocument, showDocumentSection } from '../documents/document'
-import { api, apiUrl, type WorkbenchContext } from './api'
-import { button, confirmAction, displayDate, el, field, link, message, modal, page, rowsTable, value, workForm } from './ui'
+import { currentHref, pageHref } from '../portal/routes'
+import { api, apiUrl, attachmentBlob, crossOriginApi, type WorkbenchContext } from './api'
+import { button, confirmAction, displayDate, el, field, flash, link, message, modal, page, problem, rowsTable, value, workForm } from './ui'
 
-const folderHref = (id: string) => `#/knowledge/folder/${id}`
-const docHref = (id: string) => `#/knowledge/document/${id}`
+const folderHref = (id: string) => pageHref('knowledge',{ folder:id })
+const docHref = (id: string) => pageHref('knowledge',{ document:id })
+
+function downloadControl(item: FolderContents['attachments'][number], signal: AbortSignal, status: HTMLElement) {
+  const path = `library/attachments/${item.id}/download`
+  const anchor = link('下载',apiUrl(path),'work-text-link')
+  anchor.download = item.name
+  if (!crossOriginApi) return anchor
+  const control = button('下载',async () => {
+    control.disabled = true
+    message(status,'')
+    try {
+      const data = await attachmentBlob(path,signal)
+      const url = URL.createObjectURL(data)
+      anchor.href = url
+      anchor.click()
+      window.setTimeout(() => URL.revokeObjectURL(url),1000)
+    } catch (error) {
+      if (!signal.aborted) message(status,problem(error),true)
+    } finally {
+      control.disabled = false
+    }
+  },'work-button work-small')
+  return control
+}
 
 function askName(title: string, name: string, apply: (name: string) => Promise<void>, max = 120) {
   modal(title,(dialog) => workForm([field({ name:'name',label:'名称',value:name,max })],'保存',async (data) => {
@@ -36,11 +60,11 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
   const frame = page(folder.name)
   const breadcrumb = el('nav','work-breadcrumb')
   breadcrumb.setAttribute('aria-label','文件夹路径')
-  breadcrumb.append(link('知识库','#/knowledge'))
+  breadcrumb.append(link('知识库',pageHref('knowledge')))
   for (const item of path) breadcrumb.append(el('span','','/'),item.id === folder.id ? el('span','',item.name) : link(item.name,folderHref(item.id)))
   frame.prepend(breadcrumb)
   const collection = `library/folders/${folder.id}`
-  const reload = () => ctx.go(location.hash,true)
+  const reload = () => ctx.go(currentHref(),true)
   if (folder.canEdit) {
     const newFolder = button('新建文件夹',() => askName('新建文件夹','',async (name)=>{
       await api(`${collection}/folders`,{method:'POST',data:{name}})
@@ -67,10 +91,9 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
     ? button('删除',()=>confirmAction(`删除《${item.title}》`,'删除',async ()=>{
       await api(`library/documents/${item.id}`,{method:'DELETE'}); reload()
     }),'work-button work-small') : ''])
+  const downloadStatus = flash()
   const fileRows = attachments.map((item) => {
-    const download = link('下载',apiUrl(`library/attachments/${item.id}/download`),'work-text-link')
-    download.download = item.name
-    const controls = controlRow(download)
+    const controls = controlRow(downloadControl(item,ctx.signal,downloadStatus))
     if (folder.canEdit) controls.append(button('重命名',()=>askName('重命名附件',item.name,async (name)=>{
       await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
     },180),'work-button work-small'),button('删除',()=>confirmAction(`删除 ${item.name}`,'删除',async ()=>{
@@ -80,7 +103,7 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
     return [item.name,'附件',size,controls]
   })
   const library = el('section','work-section')
-  library.append(rowsTable(['名称','类型','更新或大小','操作'],[...folderRows,...docRows,...fileRows],'这个文件夹暂时为空'))
+  library.append(rowsTable(['名称','类型','更新或大小','操作'],[...folderRows,...docRows,...fileRows],'这个文件夹暂时为空'),downloadStatus)
   frame.append(library)
   return frame
 }
@@ -98,7 +121,7 @@ async function openDocument(id: string, ctx: WorkbenchContext, params: URLSearch
   const frame = el('div','work-cloud')
   const article = el('article')
   const nav = el('nav','work-doc-nav')
-  nav.append(link('知识库','#/knowledge'),link('返回文件夹',folderHref(data.folderId)))
+  nav.append(link('知识库',pageHref('knowledge')),link('返回文件夹',folderHref(data.folderId)))
   const title = el('h1','',data.title)
   const update = el('p','work-meta',`更新于 ${displayDate(data.updatedAt)}`)
   const editor = el('div','work-editor')
@@ -119,7 +142,7 @@ async function openDocument(id: string, ctx: WorkbenchContext, params: URLSearch
   })
   quill.root.setAttribute('aria-label','文档正文')
   quill.setContents(data.body.ops)
-  const refreshOutline = renderDocument(frame,{ article,navigation:nav,sectionHref:(section)=>`${docHref(data.id)}?section=${section}` })
+  const refreshOutline = renderDocument(frame,{ article,navigation:nav,sectionHref:(section)=>pageHref('knowledge',{ document:data.id,section }) })
   function updateOutline() {
     quill.root.querySelectorAll('h2').forEach((heading,index) => { heading.id = `document-section-${index+1}` })
     refreshOutline()
@@ -136,11 +159,13 @@ async function openDocument(id: string, ctx: WorkbenchContext, params: URLSearch
   return frame
 }
 
-export async function library(ctx: WorkbenchContext, trail: string[], params: URLSearchParams) {
-  if (trail[0] === 'folder' && trail[1]) return openFolder(trail[1],ctx)
-  if (trail[0] === 'document' && trail[1]) return openDocument(trail[1],ctx,params)
+export async function library(ctx: WorkbenchContext, params: URLSearchParams) {
+  const folder = params.get('folder')
+  const document = params.get('document')
+  if (folder) return openFolder(folder,ctx)
+  if (document) return openDocument(document,ctx,params)
   const roots = await api<Folder[]>('library',{ signal:ctx.signal })
-  if (trail[0] === 'mine') {
+  if (params.get('view') === 'mine') {
     const mine = roots.find((root)=>root.ownerUid===ctx.account!.uid)
     if (mine) return openFolder(mine.id,ctx)
   }

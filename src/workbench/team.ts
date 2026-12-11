@@ -1,4 +1,5 @@
 import { activityNames, activityTypes, attendances, registrationStatuses, type Activity, type ImportSummary, type Member, type PendingAccount, type Registration, type Role, type RosterIssue } from '../../shared/workbench'
+import { currentHref, pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { activityRecords } from './profile'
 import { attendanceName, button, displayDate, el, field, fromLocalDate, link, localDate, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
@@ -16,7 +17,7 @@ function frameAt(selected: string) {
   const tabs = el('nav','work-tabs')
   tabs.setAttribute('aria-label','团队管理栏目')
   for (const [id,title] of [['','成员档案'],['review','名单与审核'],['activities','活动管理']]) {
-    const item = link(title,`#/team${id ? '/'+id : ''}`)
+    const item = link(title,pageHref('team',id ? { view:id } : undefined))
     if (id === selected) item.setAttribute('aria-current','page')
     tabs.append(item)
   }
@@ -49,7 +50,7 @@ function invitation(member: Member) {
   modal(`邀请 ${member.name} 认领`, (dialog) => workForm([], '生成私有链接', async (_data,output,form) => {
     const { token, role } = await api<{ token: string; role: Role }>(`team/members/${member.uid}/invitation`,{ method:'POST' })
     const code = el('input','work-invite')
-    code.value = new URL(`#/register?role=${role}&invite=${token}`,location.href).href
+    code.value = new URL(pageHref('register',{ role },token),location.origin).href
     code.readOnly = true
     code.setAttribute('aria-label','认领链接')
     const copy = button('复制链接',async () => {
@@ -74,7 +75,7 @@ async function memberDetails(uid: string, ctx: WorkbenchContext) {
   const frame = frameAt('')
   const head = el('div','work-split')
   const controls = el('div','work-actions')
-  controls.append(link('返回成员档案','#/team','work-button'),button('编辑档案',() => editMember(member,() => ctx.go(location.hash,true))))
+  controls.append(link('返回成员档案',pageHref('team'),'work-button'),button('编辑档案',() => editMember(member,() => ctx.go(currentHref(),true))))
   if (member.enabled && !member.bound) controls.append(button('生成认领链接',() => invitation(member),'work-button work-primary'))
   head.append(el('h2','',member.name),controls)
   const card = el('section','work-card')
@@ -151,7 +152,7 @@ function members(frame: HTMLElement, data: Team, changed: () => void) {
     const rows = data.members.filter((m) => (!department.value || department.value === m.department) && (!cohort.value || cohort.value === m.cohort)
       && (!keyword || `${m.name} ${m.uid}`.toLowerCase().includes(keyword)))
     list.replaceChildren(rowsTable(['UID','姓名','部门','批次','队员状态','角色','账号'],rows.map((m) => [m.uid,
-      link(m.name,`#/team/members/${m.uid}`,'work-text-link'),m.department,m.cohort,memberStatus[m.status],roleName[m.role],
+      link(m.name,pageHref('team',{ member:m.uid }),'work-text-link'),m.department,m.cohort,memberStatus[m.status],roleName[m.role],
       !m.enabled ? '已停用' : m.bound ? '已绑定' : '待认领',
     ]), '暂无符合条件的成员'))
   }
@@ -200,7 +201,7 @@ async function teamActivities(ctx: WorkbenchContext, id: string | undefined, cha
   if (id) {
     const list = await api<Registration[]>(`team/activities/${encodeURIComponent(id)}/registrations`,{signal:ctx.signal})
     const toolbar = el('div','work-split')
-    toolbar.append(el('h2','','报名与参与记录'),link('返回活动管理','#/team/activities','work-button'))
+    toolbar.append(el('h2','','报名与参与记录'),link('返回活动管理',pageHref('team',{ view:'activities' }),'work-button'))
     frame.append(toolbar,rowsTable(['UID','姓名','部门','报名','参与情况','结果','操作'],list.map((row)=>[row.uid,row.name,row.department,
       registrationName[row.status],attendanceName[row.attendance],row.result || '—',button('登记',()=>manageRegistration(id,row,changed),'work-button work-small'),
     ])))
@@ -211,19 +212,21 @@ async function teamActivities(ctx: WorkbenchContext, id: string | undefined, cha
   toolbar.append(button('新建活动',()=>editActivity(undefined,changed),'work-button work-primary'))
   frame.append(toolbar,rowsTable(['活动','类别','开始时间','发布状态','报名','操作'],list.map((row)=>{
     const actions=el('div','work-actions')
-    actions.append(link('报名名单',`#/team/activities/${row.id}`,'work-text-link'),button('编辑',()=>editActivity(row,changed),'work-button work-small'))
+    actions.append(link('报名名单',pageHref('team',{ view:'activities',activity:row.id }),'work-text-link'),button('编辑',()=>editActivity(row,changed),'work-button work-small'))
     return [row.title,activityNames[row.type],displayDate(row.startsAt),row.published ? '已发布':'草稿',String(row.count ?? 0),actions]
   })))
   return frame
 }
 
-export async function team(ctx: WorkbenchContext, trail: string[]) {
-  const changed = () => ctx.go(location.hash,true)
-  if (trail[0] === 'members' && trail[1]) return memberDetails(trail[1],ctx)
-  if (trail[0] === 'activities') return teamActivities(ctx,trail[1],changed)
+export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
+  const changed = () => ctx.go(currentHref(),true)
+  const member = params.get('member')
+  const view = params.get('view')
+  if (member) return memberDetails(member,ctx)
+  if (view === 'activities') return teamActivities(ctx,params.get('activity') ?? undefined,changed)
   const data = await api<Team>('team',{signal:ctx.signal})
-  const frame = frameAt(trail[0] === 'review' ? 'review' : '')
-  if (trail[0] === 'review') review(frame,data,ctx,changed)
+  const frame = frameAt(view === 'review' ? 'review' : '')
+  if (view === 'review') review(frame,data,ctx,changed)
   else {
     const stats = el('div','work-stats')
     for (const type of activityTypes) {

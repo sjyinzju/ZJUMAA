@@ -1,4 +1,5 @@
 import { activityNames, activityTypes, type Account, type Activity } from '../../shared/workbench'
+import { pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { attendanceName, button, displayDate, el, field, link, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
 
@@ -19,7 +20,7 @@ export async function profile(ctx: WorkbenchContext) {
   if (account.member) facts.push(['所属部门',account.member.department],['入队批次',account.member.cohort],['队员状态',memberStatus[account.member.status]])
   for (const [name,text] of facts) summary.append(el('dt','',name),el('dd','',text))
   const actions = el('div','work-actions')
-  if (account.member) actions.append(link('个人云文档','#/knowledge/mine','work-button work-primary'))
+  if (account.member) actions.append(link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-button work-primary'))
   actions.append(button('账号设置',() => modal('账号设置',(dialog) => {
     const fields = [field({ name:'currentPassword',label:'当前密码',type:'password',autocomplete:'current-password',min:8,max:128 })]
     if (account.role === 'visitor') fields.unshift(field({ name:'username',label:'用户名',autocomplete:'username',value:account.name,max:48 }))
@@ -30,7 +31,7 @@ export async function profile(ctx: WorkbenchContext) {
       if (!newPassword && (!username || account.name === username)) { message(notice,'请填写要更改的内容'); return }
       const changed = await api<{ loginAgain: boolean }>('account',{ method:'PATCH',data:{ currentPassword:value(data,'currentPassword'),username,newPassword } })
       dialog.close()
-      if (changed.loginAgain) { ctx.setAccount(null); ctx.go(`#/login?role=${account.role}`,true) }
+      if (changed.loginAgain) { ctx.setAccount(null); ctx.go(pageHref('login',{ role:account.role }),true) }
       else {
         account.name = username ?? account.name
         head.querySelector('h2')!.textContent = account.name

@@ -1,8 +1,8 @@
 import './portal/style.css'
 import './exhibition/style.css'
 import { renderAbout, showAboutSection } from './documents/about'
-import { isPublic, pageFor, pageHref, pagesFor } from './portal/routes'
-import { api, ApiError, workbenchOrigin } from './workbench/api'
+import { currentHref, pageHref, pagesFor, readRoute } from './portal/routes'
+import { api, ApiError } from './workbench/api'
 import type { Account } from '../shared/workbench'
 
 const exhibition = document.querySelector<HTMLElement>('#exhibition')!
@@ -20,7 +20,7 @@ let account: Account | null = null
 let tour: Promise<ReturnType<typeof import('./exhibition').startExhibition> | undefined> | undefined
 let routeRequest: AbortController | undefined
 let currentPage: string | undefined
-let paintedHash = ''
+let paintedHref = ''
 let departing = false
 let returnFocus: HTMLAnchorElement | undefined
 
@@ -29,10 +29,6 @@ function renderEntranceMenu() {
   for (const { id, title } of pagesFor(account?.role ?? 'anonymous')) {
     const link = document.createElement('a')
     link.href = pageHref(id)
-    if (workbenchOrigin && !isPublic(id)) {
-      link.href = new URL(link.hash, workbenchOrigin).href
-      link.dataset.workbenchLink = ''
-    }
     const label = document.createElement('span')
     label.dataset.dissolveInk = ''
     label.textContent = title
@@ -94,10 +90,10 @@ function setAccount(next: Account | null) {
   renderWorkspaceNav(currentPage ?? '')
 }
 
-function go(hash: string, replace = false, smooth = false) {
-  const state = hash === pageHref() ? { entranceMenu: true } : null
-  if (replace) history.replaceState(state, '', hash)
-  else history.pushState(state, '', hash)
+function go(href: string, replace = false, smooth = false) {
+  const state = { entranceMenu: href === pageHref() }
+  if (replace) history.replaceState(state, '', href)
+  else history.pushState(state, '', href)
   void showLocation(true, smooth)
 }
 
@@ -134,15 +130,13 @@ function showEntrance(atMenu: boolean, changed: boolean, focus: boolean) {
 }
 
 async function showLocation(focus = false, smooth = false) {
-  const hash = location.hash
-  const [path = '', query = ''] = hash.startsWith('#/') ? hash.slice(2).split('?') : []
-  const [id, ...trail] = path.split('/')
-  const page = pageFor(id)
-  if (id && !page) history.replaceState(null, '', pageHref())
-  if (page && workbenchOrigin && !isPublic(page.id)) {
-    location.replace(new URL(hash, workbenchOrigin))
-    return
+  let route = readRoute()
+  if (!route) {
+    history.replaceState(null, '', pageHref())
+    route = readRoute()!
   }
+  const { href, page, params } = route
+  if (href !== currentHref()) history.replaceState(history.state, '', href)
 
   const nextPage = page?.id ?? ''
   const changed = currentPage !== nextPage
@@ -161,7 +155,7 @@ async function showLocation(focus = false, smooth = false) {
 
   if (!page) {
     if (changed) {
-      paintedHash = ''
+      paintedHref = ''
       content.replaceChildren()
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
@@ -172,11 +166,11 @@ async function showLocation(focus = false, smooth = false) {
 
   if (page.id === 'about') {
     if (changed || !content.querySelector('.museum-document')) {
-      renderAbout(content, (anchor) => pageHref('about', anchor))
+      renderAbout(content, (anchor) => pageHref('about', { section: anchor }))
       content.firstElementChild?.classList.add('work-in')
     }
-    paintedHash = hash
-    const target = showAboutSection(content, trail[0] ?? '')
+    paintedHref = href
+    const target = showAboutSection(content, params.get('section') ?? '')
     if (target) target.scrollIntoView({ block: 'start', behavior: smooth && !reducedMotion.matches ? 'smooth' : 'instant' })
     else window.scrollTo({ top: 0, behavior: 'instant' })
     if (focus) focusHeading(target ?? content.querySelector('h1'))
@@ -188,24 +182,24 @@ async function showLocation(focus = false, smooth = false) {
   if (fromExhibition) window.scrollTo({ top: 0, behavior: 'instant' })
   content.inert = true
   content.setAttribute('aria-busy', 'true')
-  const transition = paintedHash !== hash
+  const transition = paintedHref !== href
   try {
-    const [{ workspace }] = await Promise.all([import('./workbench'), session])
+    const [{ workspace }] = await Promise.all([import('./workbench'), page.id === 'exhibitions' ? undefined : session])
     if (signal.aborted) return
-    const view = await workspace(page.id, trail, new URLSearchParams(query), { account, signal, go, setAccount })
+    const view = await workspace(route, { account, signal, go, setAccount })
     if (signal.aborted) return
     if (transition) {
       view.classList.add('work-in')
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
     content.replaceChildren(view)
-    paintedHash = hash
+    paintedHref = href
   } catch (error) {
     if (signal.aborted) return
     if (error instanceof ApiError && error.status === 401) {
-      const params = new URLSearchParams({ role: account?.role ?? 'visitor', next: hash })
+      const next = { role: account?.role ?? 'visitor', next: href }
       setAccount(null)
-      go(`#/login?${params}`, true)
+      go(pageHref('login', next), true)
       return
     }
     const errorView = document.createElement('section')
@@ -232,38 +226,39 @@ async function showLocation(focus = false, smooth = false) {
 
 document.addEventListener('click', async (event) => {
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href^="#/"], a[data-workbench-link]')
-  if (!link) return
+  const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
+  if (!link || link.hasAttribute('download') || link.target && link.target !== '_self') return
+  const route = readRoute(new URL(link.href))
+  if (!route) return
   event.preventDefault()
-  if (departing || link.hash === location.hash) return
+  if (departing || route.href === currentHref()) return
   const fromEntrance = exhibition.contains(link)
   if (fromEntrance) {
-    if (!link.hasAttribute('data-workbench-link') && link.hash !== pageHref('about')) void import('./workbench').catch(() => {})
+    if (route.id !== 'about') void import('./workbench').catch(() => {})
     returnFocus = link
     departing = true
-    const originalHash = location.hash
+    const originalHref = currentHref()
     const gallery = await tour
-    if (location.hash === originalHash && !exhibition.hidden) await gallery?.dissolve()
+    if (currentHref() === originalHref && !exhibition.hidden) await gallery?.dissolve()
     departing = false
-    if (location.hash !== originalHash) {
+    if (currentHref() !== originalHref) {
       if (!exhibition.hidden) gallery?.resume(true)
       return
     }
     history.replaceState({ entranceMenu: true }, '')
   }
-  if (link.hasAttribute('data-workbench-link')) location.assign(link.href)
-  else go(link.hash, false, !fromEntrance)
+  go(route.href, false, !fromEntrance)
 })
 
 renderEntranceMenu()
-const session = workbenchOrigin ? Promise.resolve() : api<{ account: Account | null }>('session')
+const session = api<{ account: Account | null }>('session', { signal: AbortSignal.timeout(7000) })
   .then(({ account }) => setAccount(account))
   .catch(() => {})
 hero.querySelector<HTMLButtonElement>('#approach')!.addEventListener('click', async (event) => {
   const gallery = await tour
   if (!exhibition.hidden) gallery?.approach(event.detail === 0)
 })
-window.addEventListener('hashchange', () => void showLocation(true))
+window.addEventListener('popstate', () => void showLocation(true))
 window.addEventListener('pageshow', (event) => {
   if (event.persisted && !exhibition.hidden && history.state?.entranceMenu === true) showEntrance(true, true, false)
 })

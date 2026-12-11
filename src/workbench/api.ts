@@ -4,24 +4,41 @@ export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string | undefined, message: string) { super(message) }
 }
 
-export const workbenchOrigin = import.meta.env.VITE_WORKBENCH_URL as string | undefined
-export const apiUrl = (path: string) => new URL(`api/${path}`, document.baseURI).href
+export const apiBase = new URL(import.meta.env.VITE_API_URL || '/', location.origin)
+export const crossOriginApi = apiBase.origin !== location.origin
+export const apiUrl = (path: string) => new URL(`api/${path}`, apiBase).href
+
+async function request(path: string, options: RequestInit) {
+  const response = await fetch(apiUrl(path), {
+    ...options, credentials: crossOriginApi ? 'include' : 'same-origin',
+  })
+  if (!response.ok) {
+    const error = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null
+    throw new ApiError(response.status, error?.code, error?.message ?? '工作台暂时连接不上，请稍后再试')
+  }
+  return response
+}
 
 export async function api<T>(path: string, options: { method?: string; data?: unknown; signal?: AbortSignal } = {}): Promise<T> {
   const form = options.data instanceof FormData
-  const response = await fetch(apiUrl(path), {
-    method: options.method ?? 'GET', credentials: 'same-origin', signal: options.signal,
+  const response = await request(path, {
+    method: options.method ?? 'GET', signal: options.signal,
     headers: options.data !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
     body: form ? options.data as FormData : options.data === undefined ? undefined : JSON.stringify(options.data),
   })
-  const data = response.headers.get('content-type')?.includes('application/json') ? await response.json() : null
-  if (!response.ok || !data) throw new ApiError(response.status, data?.code, data?.message ?? '工作台暂时连接不上，请稍后再试')
-  return data as T
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new ApiError(response.status, undefined, '工作台暂时连接不上，请稍后再试')
+  }
+  return response.json() as Promise<T>
+}
+
+export async function attachmentBlob(path: string, signal: AbortSignal) {
+  return (await request(path, { signal })).blob()
 }
 
 export interface WorkbenchContext {
   account: Account | null
   signal: AbortSignal
-  go: (hash: string, replace?: boolean) => void
+  go: (href: string, replace?: boolean) => void
   setAccount: (account: Account | null) => void
 }

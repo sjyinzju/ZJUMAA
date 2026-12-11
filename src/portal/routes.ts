@@ -17,6 +17,7 @@ const volunteerPages = [
 const teamPage = { id: 'team', title: '团队管理' }
 const pending = { id: 'pending', title: '注册审核' }
 const pages = [...publicPages, ...accountPages, ...volunteerPages, teamPage, pending]
+export const pageIds = pages.map(({ id }) => id)
 
 export function pagesFor(role: Role | 'anonymous') {
   if (role === 'admin') return [...publicPages, ...volunteerPages, teamPage]
@@ -25,9 +26,37 @@ export function pagesFor(role: Role | 'anonymous') {
   return [...publicPages, ...accountPages]
 }
 
-export const pageFor = (id: string) => pages.find((page) => page.id === id)
-export const isPublic = (id: string) => publicPages.some((page) => page.id === id)
-
-export function pageHref(id = '', section = '') {
-  return '#/' + id + (section ? '/' + section : '')
+export function pageHref(id = '', params?: URLSearchParams | Record<string, string>, invite?: string) {
+  const query = new URLSearchParams(params).toString()
+  const fragment = invite ? '#' + new URLSearchParams({ invite }) : ''
+  return import.meta.env.BASE_URL + id + (query ? '?' + query : '') + fragment
 }
+
+export const currentHref = () => location.pathname + location.search + location.hash
+
+export function readRoute(url = new URL(location.href)) {
+  const base = import.meta.env.BASE_URL
+  if (url.origin !== location.origin || !url.pathname.startsWith(base)) return
+  const legacy = url.hash.startsWith('#/')
+  const destination = legacy ? new URL(url.origin + url.hash.slice(1)) : url
+  const [id, detail, key] = destination.pathname.slice(legacy ? 1 : base.length).split('/')
+  const page = pages.find((entry) => entry.id === id)
+  if (id && !page || !legacy && detail) return
+
+  const params = new URLSearchParams(destination.search)
+  const invite = id === 'register'
+    ? (legacy ? params.get('invite') : new URLSearchParams(url.hash.slice(1)).get('invite')) ?? undefined
+    : undefined
+  params.delete('invite')
+  if (legacy && detail) {
+    if (id === 'about') params.set('section', detail)
+    if (id === 'knowledge' && key && (detail === 'folder' || detail === 'document')) params.set(detail, key)
+    if (id === 'knowledge' && detail === 'mine') params.set('view', 'mine')
+    if (id === 'team' && (detail === 'review' || detail === 'activities')) params.set('view', detail)
+    if (id === 'team' && detail === 'activities' && key) params.set('activity', key)
+    if (id === 'team' && detail === 'members' && key) params.set('member', key)
+  }
+  return { id, page, params, invite, href: pageHref(id, params, invite) }
+}
+
+export type SiteRoute = NonNullable<ReturnType<typeof readRoute>>
