@@ -351,13 +351,13 @@
   accent-color: var(--museum-accent);
   cursor: pointer;
 }
-.work-member-table :is(th,td):last-child {
+.work-member-table :is(th,td):first-child {
   position: sticky;
-  inset-inline-end: 0;
+  inset-inline-start: 0;
   text-align: center;
 }
-.work-member-table td:last-child { background: var(--museum-paper); }
-.work-member-table tr:nth-child(2n) td:last-child { background: var(--work-surface); }
+.work-member-table td:first-child { background: var(--museum-paper); }
+.work-member-table tr:nth-child(2n) td:first-child { background: var(--work-surface); }
 .work-library-grid .work-folder-link {
   margin: 0;
   color: inherit;

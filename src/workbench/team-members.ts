@@ -175,10 +175,10 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
         updateSelection()
       })
       checkBoxes.push(select)
-      return [actions,member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),member.department,member.cohort,
-        memberStatus[member.status],roleName[member.role],!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领',select]
+      return [select,member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),member.department,member.cohort,
+        memberStatus[member.status],roleName[member.role],!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领',actions]
     })
-    const table = rowsTable(['操作','UID','姓名','部门','批次','队员状态','角色','账号',selectAll],rows,'暂无符合条件的成员')
+    const table = rowsTable([selectAll,'UID','姓名','部门','批次','队员状态','角色','账号','操作'],rows,'暂无符合条件的成员')
     if (rows.length) {
       table.classList.add('work-member-table')
       table.tabIndex = 0
