@@ -7,16 +7,20 @@ import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 const actionLabels = { formalize:'转正', promote:'设为管理员', remove:'删除' } satisfies Record<MemberAction, string>
 
-function runMemberAction(action: MemberAction, members: Member[], changed: () => void) {
+function applicableActions(members: Member[]) {
+  return memberActions.filter((action) => members.every((member) => canApplyMemberAction(member,action)))
+}
+
+function applyMemberAction(members: Member[], action: string, organization?: Partial<Pick<Member,'department'|'cohort'>>) {
+  return api('team/members/actions', { method:'POST', data:{ action, uids:members.map(({ uid }) => uid), ...organization } })
+}
+
+function confirmMemberAction(action: MemberAction, member: Member, changed: () => void) {
   const label = actionLabels[action]
-  const target = members.length === 1 ? members[0].name : `${members.length} 名成员`
-  const names = members.slice(0, 6).map(({ name }) => name).join('、')
-  const people = members.length > 6 ? `${names}等 ${members.length} 人。` : `${names}。`
-  const detail = action === 'remove' ? `移出团队并关闭账号访问。${people}` : members.length > 1 ? people : undefined
-  confirmAction(`${label} · ${target}`, `确认${label}`, async () => {
-    await api('team/members/actions', { method:'POST', data:{ action, uids:members.map(({ uid }) => uid) } })
+  confirmAction(`${label} · ${member.name}`, `确认${label}`, async () => {
+    await applyMemberAction([member],action)
     changed()
-  }, detail)
+  }, action === 'remove' ? '移出团队并关闭账号访问。' : undefined)
 }
 
 function memberForm(dialog: HTMLDialogElement, member: Member | undefined, changed: () => void, actions?: HTMLElement[]) {
@@ -38,18 +42,25 @@ function memberForm(dialog: HTMLDialogElement, member: Member | undefined, chang
   },actions)
 }
 
-function editOrganization(members: Member[], changed: () => void) {
-  modal(`调整组织 · ${members.length} 名成员`, (dialog) => workForm([
-    el('p','work-prose','填写要调整的部门或批次。'),
+function batchMemberActions(members: Member[], changed: () => void) {
+  const eligible = applicableActions(members)
+  const names = members.slice(0,6).map(({ name }) => name).join('、')
+  modal(`批量操作 · ${members.length} 名成员`, (dialog) => workForm([
+    el('p','work-meta',members.length > 6 ? `${names}等 ${members.length} 人` : names),
     field({ name:'department',label:'新部门',required:false,max:80 }),
     field({ name:'cohort',label:'新批次',required:false,max:80 }),
-  ],'确认调整',async (data) => {
-    await api('team/members/actions', { method:'POST', data:{ action:'organization', uids:members.map(({ uid }) => uid),
+    ...(eligible.includes('remove') ? [el('p','work-meta','删除会将选中的成员移出团队并关闭账号访问。')] : []),
+  ],[
+    { label:'确认调整部门或批次',value:'organization' },
+    ...eligible.map((action) => ({ label:`确认${actionLabels[action]}`,value:action,destructive:action === 'remove' })),
+  ],async (data) => {
+    const action = value(data,'action')
+    await applyMemberAction(members,action,action === 'organization' ? {
       department:value(data,'department').trim() || undefined, cohort:value(data,'cohort').trim() || undefined,
-    } })
+    } : undefined)
     dialog.close()
     changed()
-  }))
+  }),true)
 }
 
 function invitation(member: Member) {
@@ -76,14 +87,11 @@ function invitation(member: Member) {
   }))
 }
 
-function actionButtons(members: Member[], run: (action: MemberAction) => void) {
-  return memberActions.filter((action) => members.every((member) => canApplyMemberAction(member,action))).map((action) =>
-    button(actionLabels[action], () => run(action), action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
-}
-
 function memberOperation(member: Member, changed: () => void, removed = changed) {
   return operationButton(`${member.name} · ${member.uid}`,(dialog,next) => {
-    const actions = actionButtons([member],(action) => next(() => runMemberAction(action,[member],action === 'remove' ? removed : changed)))
+    const actions = applicableActions([member]).map((action) => button(actionLabels[action],
+      () => next(() => confirmMemberAction(action,member,action === 'remove' ? removed : changed)),
+      action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
     if (member.enabled && !member.bound) actions.unshift(button('生成认领链接',() => next(() => invitation(member)),'work-row-action'))
     return memberForm(dialog,member,changed,actions)
   },`操作 ${member.name}（${member.uid}）`)
@@ -126,7 +134,7 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
   const cohort = filterWheel('cohort','批次')
   const selected = new Set<string>()
   const selectAll = checkBox('全选当前结果')
-  const controls = el('div','work-actions work-operations-end')
+  const selection = el('div','work-actions work-member-selection')
   const count = el('span','work-selection-count')
   count.setAttribute('role','status')
   const list = el('div')
@@ -134,25 +142,16 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
   let checkBoxes: HTMLInputElement[] = []
   const selectedMembers = () => visible.filter(({ uid }) => selected.has(uid))
   const add = operationButton('新增成员',(dialog) => memberForm(dialog,undefined,changed),'新增成员')
-  const batch = operationButton('批量操作',(dialog,next) => {
-    const members = selectedMembers()
-    const actions = el('div','work-actions')
-    actions.append(button('调整部门或批次',() => next(() => editOrganization(members,changed)),'work-row-action'),
-      ...actionButtons(members,(action) => next(() => runMemberAction(action,members,changed))),
-      button('取消选择',() => { dialog.close(); chooseAll(false); add.focus() },'work-row-action'))
-    return actions
-  },'批量操作')
-  controls.append(count,add,batch)
-  filters.append(search,wheelGroup(department,cohort),controls)
+  selection.append(button('批量操作',() => batchMemberActions(selectedMembers(),changed),'work-button work-primary work-small'),count,
+    button('取消选择',() => { chooseAll(false); selectAll.focus() },'work-row-action'))
+  filters.append(search,wheelGroup(department,cohort),add)
 
   function updateSelection() {
     const members = selectedMembers()
     const hasSelection = members.length > 0
     selectAll.checked = visible.length > 0 && members.length === visible.length
     selectAll.indeterminate = hasSelection && !selectAll.checked
-    add.hidden = hasSelection
-    batch.hidden = !hasSelection
-    count.hidden = !hasSelection
+    selection.hidden = !hasSelection
     count.textContent = `已选 ${members.length} 名`
   }
 
@@ -201,6 +200,6 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
   selectAll.addEventListener('change',() => chooseAll(selectAll.checked))
   search.addEventListener('input',filter)
   for (const wheel of [department,cohort]) wheel.addEventListener('change',filter)
-  frame.append(filters,list)
+  frame.append(filters,selection,list)
   filter()
 }

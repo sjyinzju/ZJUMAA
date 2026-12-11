@@ -324,7 +324,9 @@
   --work-wheel-visible: 2.45;
 }
 .work-member-filters .work-wheel-group { grid-template-columns: repeat(2, minmax(0,1fr)); }
+.work-member-selection[hidden] { display: none; }
 .work-selection-count { color: var(--work-muted); font-size: .88rem; white-space: nowrap; }
+.work-activity-actions { flex-wrap: nowrap; }
 .work-row-action {
   padding: .18rem 0;
   border: 0;

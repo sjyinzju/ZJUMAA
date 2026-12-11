@@ -95,8 +95,6 @@ function review(frame: HTMLElement, data: Team, ctx: WorkbenchContext, changed: 
 }
 
 function activityForm(dialog: HTMLDialogElement, activity: Activity | undefined, changed: () => void) {
-  const roster = activity ? link('报名名单',pageHref('team',{ view:'activities',activity:activity.id }),'work-text-link') : null
-  roster?.addEventListener('click',() => dialog.close())
   return workForm([
     wheelField('type','活动类别',Object.entries(activityNames),activity?.type ?? activityTypes[0]),
     field({ name:'title',label:'标题',value:activity?.title,max:120 }),
@@ -105,7 +103,7 @@ function activityForm(dialog: HTMLDialogElement, activity: Activity | undefined,
     field({ name:'startsAt',label:'开始时间（北京时间）',type:'datetime-local',value:localDate(activity?.startsAt ?? null) }),
     field({ name:'endsAt',label:'结束时间',type:'datetime-local',required:false,value:localDate(activity?.endsAt ?? null) }),
     field({ name:'signupUntil',label:'报名截止',type:'datetime-local',required:false,value:localDate(activity?.signupUntil ?? null) }),
-    wheelField('published','发布状态',[['false','草稿'],['true','已发布']],String(activity?.published ?? false)),
+    wheelField('published','发布状态',[['false','草稿'],['true','已发布']],String(activity?.published ?? true)),
   ],'保存活动',async (data) => {
     await api(activity ? `team/activities/${activity.id}` : 'team/activities',{ method:activity ? 'PUT' : 'POST',data:{
       type:value(data,'type'),title:value(data,'title'),description:value(data,'description'),location:value(data,'location'),
@@ -114,7 +112,7 @@ function activityForm(dialog: HTMLDialogElement, activity: Activity | undefined,
     } })
     dialog.close()
     changed()
-  },roster ? [roster] : [])
+  })
 }
 
 function registrationForm(dialog: HTMLDialogElement, activity: string, row: Registration, changed: () => void) {
@@ -141,17 +139,19 @@ async function teamActivities(ctx: WorkbenchContext, id: string | undefined, cha
     toolbar.append(el('h2','','报名与参与记录'),link('返回活动管理',pageHref('team',{ view:'activities' }),'work-button'))
     frame.append(toolbar,operationTable(['UID','姓名','部门','报名','参与情况','结果'],list.map((row)=>[row.uid,row.name,row.department,
       registrationName[row.status],attendanceName[row.attendance],row.result || '—',
-      operationButton(`登记 ${row.name}`,(dialog) => registrationForm(dialog,id,row,changed)),
+      button('登记',() => modal(`登记 ${row.name}`,(dialog) => registrationForm(dialog,id,row,changed)),'work-button work-small'),
     ])))
     return frame
   }
   const list = await api<Activity[]>('team/activities',{ signal:ctx.signal })
   const toolbar = el('div','work-toolbar work-operations-end')
-  toolbar.append(operationButton('创建活动',(dialog) => activityForm(dialog,undefined,changed),'新建活动'))
-  frame.append(toolbar,operationTable(['活动','类别','开始时间','发布状态','报名'],list.map((row) => [
-    row.title,activityNames[row.type],displayDate(row.startsAt),row.published ? '已发布':'草稿',String(row.count ?? 0),
-    operationButton(row.title,(dialog) => activityForm(dialog,row,changed)),
-  ])))
+  toolbar.append(button('发布活动',() => modal('发布活动',(dialog) => activityForm(dialog,undefined,changed)),'work-button work-primary'))
+  frame.append(toolbar,operationTable(['活动','类别','开始时间','发布状态','报名'],list.map((row) => {
+    const actions = el('div','work-actions work-activity-actions')
+    actions.append(link('报名名单',pageHref('team',{ view:'activities',activity:row.id }),'work-text-link'),
+      button('编辑',() => modal(`编辑活动 · ${row.title}`,(dialog) => activityForm(dialog,row,changed)),'work-button work-small'))
+    return [row.title,activityNames[row.type],displayDate(row.startsAt),row.published ? '已发布':'草稿',String(row.count ?? 0),actions]
+  })))
   return frame
 }
 

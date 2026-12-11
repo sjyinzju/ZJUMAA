@@ -74,23 +74,35 @@ export function field(data: Field) {
   return wrapper
 }
 
-export function workForm(fields: HTMLElement[], label: string, run: (values: FormData, output: HTMLElement, form: HTMLFormElement) => Promise<void>,
+type SubmitAction = { label: string; value?: string; destructive?: boolean }
+
+export function workForm(fields: HTMLElement[], submitActions: string | [SubmitAction, ...SubmitAction[]], run: (values: FormData, output: HTMLElement, form: HTMLFormElement) => Promise<void>,
   secondaryActions: HTMLElement[] = []) {
   const form = el('form','work-form')
   const output = flash()
   const actions = el('div','work-actions')
-  const submit = el('button','work-button work-primary',label)
-  submit.type = 'submit'
-  actions.append(...secondaryActions,submit)
+  const choices: SubmitAction[] = typeof submitActions === 'string' ? [{ label:submitActions }] : submitActions
+  const submits = choices.map((action, index) => {
+    const style = index === 0 ? ' work-primary' : action.destructive ? ' work-destructive' : ''
+    const submit = el('button',`work-button${style}`,action.label)
+    submit.type = 'submit'
+    if (action.value) {
+      submit.name = 'action'
+      submit.value = action.value
+    }
+    return submit
+  })
+  actions.append(...secondaryActions,...submits)
   form.append(...fields, actions, output)
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
-    if (submit.disabled) return
-    submit.disabled = true
+    if (submits[0].disabled) return
+    const values = new FormData(form,event.submitter)
+    for (const submit of submits) submit.disabled = true
     message(output,'')
-    try { await run(new FormData(form),output,form) }
+    try { await run(values,output,form) }
     catch (error) { message(output,problem(error),true) }
-    finally { submit.disabled = false }
+    finally { for (const submit of submits) submit.disabled = false }
   })
   return form
 }
