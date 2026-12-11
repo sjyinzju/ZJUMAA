@@ -1,6 +1,6 @@
 import { activityNames, activityTypes, type Activity, type ActivityType } from '../../shared/workbench'
 import { api, type WorkbenchContext } from './api'
-import { attendanceName, button, displayDate, el, flash, message, page, problem, registrationName } from './ui'
+import { attendanceName, button, displayDate, el, flash, message, operationButton, page, registrationName, workForm } from './ui'
 
 export async function activities(ctx: WorkbenchContext) {
   const all = await api<Activity[]>('activities',{ signal:ctx.signal })
@@ -11,27 +11,28 @@ export async function activities(ctx: WorkbenchContext) {
   let selected: ActivityType | 'all' = 'all'
   function render(animate = false) {
     const cards = all.filter((item) => selected === 'all' || item.type === selected).map((item) => {
-      const card = el('article','work-card work-activity')
+      const card = el('article','work-card')
       const head = el('div','work-split')
-      head.append(el('h2','',item.title), el('span','work-tag',activityNames[item.type]))
-      const info = el('p','work-meta',`${displayDate(item.startsAt)}  ·  ${item.location}`)
+      const controls = el('div','work-actions work-operations-end')
+      controls.append(el('span','work-tag',activityNames[item.type]))
+      head.append(el('h2','',item.title),controls)
+      const schedule = `${displayDate(item.startsAt)}  ·  ${item.location}`
       const status = el('p','work-meta',item.registration ? `${registrationName[item.registration]}${item.attendance ? ' · ' + attendanceName[item.attendance] : ''}` : '')
-      card.append(head,info)
+      card.append(head,el('p','work-meta',schedule))
       if (item.description) card.append(el('p','work-prose',item.description))
       if (item.result) card.append(el('p','','结果 · '+item.result))
       if (status.textContent) card.append(status)
       if (Date.parse(item.signupUntil ?? item.startsAt) >= Date.now() && (!item.attendance || item.attendance === 'pending')) {
-        const control = button(item.registration === 'registered' ? '取消报名' : '报名',async () => {
-          control.disabled = true
-          try {
-            const changed = await api<{ status: Activity['registration'] }>(`activities/${item.id}/registration`,{ method:'PUT',
-              data:{ status:item.registration === 'registered' ? 'cancelled' : 'registered' },signal:ctx.signal })
-            item.registration = changed.status
-            message(feedback,item.registration === 'registered' ? '已报名' : '已取消报名')
-            render()
-          } catch (error) { control.disabled=false; message(feedback,problem(error),true) }
-        },'work-button work-primary')
-        card.append(control)
+        const registered = item.registration === 'registered'
+        const action = registered ? '取消报名' : '报名'
+        controls.append(operationButton(item.title,(dialog) => workForm([el('p','work-prose',schedule)],`确认${action}`,async () => {
+          const changed = await api<{ status: Activity['registration'] }>(`activities/${item.id}/registration`,{ method:'PUT',
+            data:{ status:registered ? 'cancelled' : 'registered' },signal:ctx.signal })
+          item.registration = changed.status
+          dialog.close()
+          message(feedback,item.registration === 'registered' ? '已报名' : '已取消报名')
+          render()
+        }),`${action} ${item.title}`))
       }
       return card
     })

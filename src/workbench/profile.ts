@@ -1,7 +1,7 @@
 import { activityNames, activityTypes, type Account, type Activity } from '../../shared/workbench'
 import { pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
-import { attendanceName, button, displayDate, el, field, link, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
+import { attendanceName, displayDate, el, field, link, memberStatus, message, operationButton, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
 
 export function activityRecords(history: Activity[]) {
   return rowsTable(['活动','类别','时间','报名','参与情况','结果'], history.map((record) => [record.title,
@@ -14,14 +14,15 @@ export async function profile(ctx: WorkbenchContext) {
   const frame = page('个人中心')
   const panel = el('section','work-card')
   const head = el('div','work-split')
-  head.append(el('h2','',account.name), el('span','work-tag',roleName[account.role]))
+  const controls = el('div','work-actions work-operations-end')
+  controls.append(el('span','work-tag',roleName[account.role]))
+  if (account.member) controls.append(link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-text-link'))
+  head.append(el('h2','',account.name),controls)
   const summary = el('dl','work-data')
   const facts = [['UID',account.uid], ['账号身份',roleName[account.role]]]
   if (account.member) facts.push(['所属部门',account.member.department],['入队批次',account.member.cohort],['队员状态',memberStatus[account.member.status]])
   for (const [name,text] of facts) summary.append(el('dt','',name),el('dd','',text))
-  const actions = el('div','work-actions')
-  if (account.member) actions.append(link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-button work-primary'))
-  actions.append(button('账号设置',() => modal('账号设置',(dialog) => {
+  controls.append(operationButton('账号设置',(dialog) => {
     const fields = [field({ name:'currentPassword',label:'当前密码',type:'password',autocomplete:'current-password',min:8,max:128 })]
     if (account.role === 'visitor') fields.unshift(field({ name:'username',label:'用户名',autocomplete:'username',value:account.name,max:48 }))
     fields.push(field({ name:'newPassword',label:'新密码',type:'password',autocomplete:'new-password',required:false,min:8,max:128 }))
@@ -38,8 +39,8 @@ export async function profile(ctx: WorkbenchContext) {
         ctx.setAccount(account)
       }
     })
-  })))
-  panel.append(head, summary,actions)
+  },'账号设置'))
+  panel.append(head,summary)
   frame.append(panel)
   if (account.member) {
     const stats = el('div','work-stats')

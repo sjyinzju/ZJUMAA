@@ -2,7 +2,7 @@ import type { CloudDocument, Folder, FolderContents } from '../../shared/workben
 import { renderDocument, showDocumentSection } from '../documents/document'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiUrl, attachmentBlob, crossOriginApi, type WorkbenchContext } from './api'
-import { button, confirmAction, displayDate, el, field, flash, link, message, modal, page, problem, rowsTable, value, workForm } from './ui'
+import { button, confirmAction, displayDate, el, field, flash, link, message, modal, operationButton, operationTable, page, problem, value, workForm } from './ui'
 
 const folderHref = (id: string) => pageHref('knowledge',{ folder:id })
 const docHref = (id: string) => pageHref('knowledge',{ document:id })
@@ -66,44 +66,55 @@ async function openFolder(id: string, ctx: WorkbenchContext) {
   const collection = `library/folders/${folder.id}`
   const reload = () => ctx.go(currentHref(),true)
   if (folder.canEdit) {
-    const newFolder = button('新建文件夹',() => askName('新建文件夹','',async (name)=>{
-      await api(`${collection}/folders`,{method:'POST',data:{name}})
-      reload()
-    }))
-    const newDoc = button('新建文档',()=>askName('新建文档','',async (title)=>{
-      const created = await api<{ id:string }>(`${collection}/documents`,{method:'POST',data:{title}})
-      ctx.go(docHref(created.id))
-    }),'work-button work-primary')
-    const upload = button('上传附件',()=>modal('上传附件',(dialog)=>workForm([
-      field({name:'file',label:'文件',type:'file',accept:'.doc,.docx,.xlsx,.pdf,.png,.jpg,.jpeg'}),
-    ],'上传',async (data)=>{ await api(`${collection}/attachments`,{method:'POST',data}); dialog.close(); reload() })))
-    frame.append(controlRow(newDoc,newFolder,upload))
+    const toolbar = el('div','work-actions work-operations-end')
+    toolbar.append(operationButton('文件夹操作',(_dialog,next) => controlRow(
+      button('新建文档',() => next(() => askName('新建文档','',async (title) => {
+        const created = await api<{ id:string }>(`${collection}/documents`,{method:'POST',data:{title}})
+        ctx.go(docHref(created.id))
+      })),'work-row-action'),
+      button('新建文件夹',() => next(() => askName('新建文件夹','',async (name) => {
+        await api(`${collection}/folders`,{method:'POST',data:{name}})
+        reload()
+      })),'work-row-action'),
+      button('上传附件',() => next(() => modal('上传附件',(dialog) => workForm([
+        field({name:'file',label:'文件',type:'file',accept:'.doc,.docx,.xlsx,.pdf,.png,.jpg,.jpeg'}),
+      ],'上传',async (data) => { await api(`${collection}/attachments`,{method:'POST',data}); dialog.close(); reload() }))),
+      'work-row-action'),
+    ),'文件夹操作'))
+    frame.append(toolbar)
   }
-  const folderRows = folders.map((item) => [link(item.name,folderHref(item.id),'work-text-link'),'文件夹','—',folder.canEdit ? controlRow(
-    button('重命名',()=>askName('重命名文件夹',item.name,async (name)=>{
+  const folderRows = folders.map((item) => [link(item.name,folderHref(item.id),'work-text-link'),'文件夹','—',folder.canEdit ? operationButton(item.name,(_dialog,next) => controlRow(
+    button('重命名',() => next(() => askName('重命名文件夹',item.name,async (name) => {
       await api(`library/folders/${item.id}`,{method:'PATCH',data:{name}}); reload()
-    }),'work-button work-small'),
-    button('删除',()=>confirmAction('删除空文件夹','删除',async ()=>{
+    })),'work-row-action'),
+    button('删除',() => next(() => confirmAction(`删除文件夹 ${item.name}`,'确认删除',async () => {
       await api(`library/folders/${item.id}`,{method:'DELETE'}); reload()
-    }),'work-button work-small'),
-  ) : ''])
+    })),'work-row-action work-destructive'),
+  )) : ''])
   const docRows = documents.map((item) => [link(item.title,docHref(item.id),'work-text-link'),'云文档',displayDate(item.updatedAt),folder.canEdit
-    ? button('删除',()=>confirmAction(`删除《${item.title}》`,'删除',async ()=>{
+    ? operationButton(item.title,(_dialog,next) => controlRow(button('删除',() => next(() => confirmAction(`删除《${item.title}》`,'确认删除',async () => {
       await api(`library/documents/${item.id}`,{method:'DELETE'}); reload()
-    }),'work-button work-small') : ''])
-  const downloadStatus = flash()
+    })),'work-row-action work-destructive'))) : ''])
   const fileRows = attachments.map((item) => {
-    const controls = controlRow(downloadControl(item,ctx.signal,downloadStatus))
-    if (folder.canEdit) controls.append(button('重命名',()=>askName('重命名附件',item.name,async (name)=>{
-      await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
-    },180),'work-button work-small'),button('删除',()=>confirmAction(`删除 ${item.name}`,'删除',async ()=>{
-      await api(`library/attachments/${item.id}`,{method:'DELETE'}); reload()
-    }),'work-button work-small'))
     const size = item.bytes >= 1024 * 1024 ? `${(item.bytes/1024/1024).toFixed(1)} MB` : `${Math.max(1,Math.ceil(item.bytes/1024))} KB`
-    return [item.name,'附件',size,controls]
+    return [item.name,'附件',size,operationButton(item.name,(_dialog,next) => {
+      const status = flash()
+      const controls = controlRow(downloadControl(item,ctx.signal,status))
+      if (folder.canEdit) controls.append(
+        button('重命名',() => next(() => askName('重命名附件',item.name,async (name) => {
+          await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
+        },180)),'work-row-action'),
+        button('删除',() => next(() => confirmAction(`删除 ${item.name}`,'确认删除',async () => {
+          await api(`library/attachments/${item.id}`,{method:'DELETE'}); reload()
+        })),'work-row-action work-destructive'),
+      )
+      const content = el('div')
+      content.append(controls,status)
+      return content
+    })]
   })
   const library = el('section','work-section')
-  library.append(rowsTable(['名称','类型','更新或大小','操作'],[...folderRows,...docRows,...fileRows],'这个文件夹暂时为空'),downloadStatus)
+  library.append(operationTable(['名称','类型','更新或大小'],[...folderRows,...docRows,...fileRows],'这个文件夹暂时为空'))
   frame.append(library)
   return frame
 }

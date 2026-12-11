@@ -2,7 +2,7 @@ import { canApplyMemberAction, memberActions, type Activity, type Member, type M
 import { currentHref, pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { activityRecords } from './profile'
-import { button, confirmAction, el, field, link, memberStatus, message, modal, roleName, rowsTable, value, workForm } from './ui'
+import { button, confirmAction, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
 import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 const actionLabels = { formalize:'转正', promote:'设为管理员', remove:'删除' } satisfies Record<MemberAction, string>
@@ -19,8 +19,8 @@ function runMemberAction(action: MemberAction, members: Member[], changed: () =>
   }, detail)
 }
 
-function editMember(member: Member | undefined, changed: () => void) {
-  modal(member ? `编辑 ${member.name}` : '新增成员', (dialog) => workForm([
+function memberForm(dialog: HTMLDialogElement, member: Member | undefined, changed: () => void, actions?: HTMLElement[]) {
+  return workForm([
     field({ name:'name',label:'真实姓名',value:member?.name,max:80 }),
     field({ name:'department',label:'所属部门',value:member?.department,max:80 }),
     field({ name:'cohort',label:'入队批次',value:member?.cohort,max:80 }),
@@ -35,7 +35,7 @@ function editMember(member: Member | undefined, changed: () => void) {
     } })
     dialog.close()
     changed()
-  }))
+  },actions)
 }
 
 function editOrganization(members: Member[], changed: () => void) {
@@ -76,32 +76,25 @@ function invitation(member: Member) {
   }))
 }
 
-function actionButtons(member: Member, run: (action: MemberAction) => void) {
-  return memberActions.filter((action) => canApplyMemberAction(member,action)).map((action) =>
+function actionButtons(members: Member[], run: (action: MemberAction) => void) {
+  return memberActions.filter((action) => members.every((member) => canApplyMemberAction(member,action))).map((action) =>
     button(actionLabels[action], () => run(action), action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
 }
 
-function openMemberActions(member: Member, changed: () => void) {
-  modal(`${member.name} · ${member.uid}`, (dialog) => {
-    const controls = el('div','work-actions')
-    const open = (action: () => void) => {
-      dialog.addEventListener('close', action, { once:true })
-      dialog.close()
-    }
-    controls.append(button('编辑档案',() => open(() => editMember(member,changed)),'work-row-action'),
-      ...actionButtons(member,(action) => open(() => runMemberAction(action,[member],changed))))
-    return controls
-  })
+function memberOperation(member: Member, changed: () => void, removed = changed) {
+  return operationButton(`${member.name} · ${member.uid}`,(dialog,next) => {
+    const actions = actionButtons([member],(action) => next(() => runMemberAction(action,[member],action === 'remove' ? removed : changed)))
+    if (member.enabled && !member.bound) actions.unshift(button('生成认领链接',() => next(() => invitation(member)),'work-row-action'))
+    return memberForm(dialog,member,changed,actions)
+  },`操作 ${member.name}（${member.uid}）`)
 }
 
 export async function memberDetails(frame: HTMLElement, uid: string, ctx: WorkbenchContext) {
   const { member, history } = await api<{ member: Member; history: Activity[] }>(`team/members/${encodeURIComponent(uid)}`,{ signal:ctx.signal })
   const changed = () => ctx.go(currentHref(),true)
   const head = el('div','work-split')
-  const controls = el('div','work-actions')
-  controls.append(link('返回成员档案',pageHref('team'),'work-button'),button('编辑档案',() => editMember(member,changed)),
-    ...actionButtons(member, (action) => runMemberAction(action,[member],action === 'remove' ? () => ctx.go(pageHref('team'),true) : changed)))
-  if (member.enabled && !member.bound) controls.append(button('生成认领链接',() => invitation(member),'work-button work-primary'))
+  const controls = el('div','work-actions work-operations-end')
+  controls.append(link('返回成员档案',pageHref('team'),'work-button'),memberOperation(member,changed,() => ctx.go(pageHref('team'),true)))
   head.append(el('h2','',member.name),controls)
   const card = el('section','work-card')
   card.append(head,el('p','work-meta',`${member.uid} · ${member.department} · ${member.cohort} · ${memberStatus[member.status]} · ${roleName[member.role]}`))
@@ -131,30 +124,36 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
   }
   const department = filterWheel('department','部门')
   const cohort = filterWheel('cohort','批次')
-  filters.append(search,wheelGroup(department,cohort),button('新增成员',() => editMember(undefined,changed),'work-button work-primary'))
-
   const selected = new Set<string>()
   const selectAll = checkBox('全选当前结果')
-  const bulk = el('div','work-actions work-bulk-actions')
-  const count = el('span','work-meta')
+  const controls = el('div','work-actions work-operations-end')
+  const count = el('span','work-selection-count')
   count.setAttribute('role','status')
   const list = el('div')
   let visible = roster
   let checkBoxes: HTMLInputElement[] = []
   const selectedMembers = () => visible.filter(({ uid }) => selected.has(uid))
-  const batchButtons = memberActions.map((action) => button(actionLabels[action],() => runMemberAction(action,selectedMembers(),changed),'work-button work-small'))
-  bulk.append(count,button('调整部门或批次',() => editOrganization(selectedMembers(),changed),'work-button work-small'),...batchButtons,
-    button('取消选择',() => chooseAll(false),'work-row-action'))
+  const add = operationButton('新增成员',(dialog) => memberForm(dialog,undefined,changed),'新增成员')
+  const batch = operationButton('批量操作',(dialog,next) => {
+    const members = selectedMembers()
+    const actions = el('div','work-actions')
+    actions.append(button('调整部门或批次',() => next(() => editOrganization(members,changed)),'work-row-action'),
+      ...actionButtons(members,(action) => next(() => runMemberAction(action,members,changed))),
+      button('取消选择',() => { dialog.close(); chooseAll(false); add.focus() },'work-row-action'))
+    return actions
+  },'批量操作')
+  controls.append(count,add,batch)
+  filters.append(search,wheelGroup(department,cohort),controls)
 
   function updateSelection() {
     const members = selectedMembers()
+    const hasSelection = members.length > 0
     selectAll.checked = visible.length > 0 && members.length === visible.length
-    selectAll.indeterminate = members.length > 0 && !selectAll.checked
-    bulk.hidden = members.length === 0
+    selectAll.indeterminate = hasSelection && !selectAll.checked
+    add.hidden = hasSelection
+    batch.hidden = !hasSelection
+    count.hidden = !hasSelection
     count.textContent = `已选 ${members.length} 名`
-    batchButtons.forEach((control,index) => {
-      control.disabled = !members.every((member) => canApplyMemberAction(member,memberActions[index]))
-    })
   }
 
   function chooseAll(checked: boolean) {
@@ -176,9 +175,6 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
     for (const uid of selected) if (!visibleUids.has(uid)) selected.delete(uid)
     checkBoxes = []
     const rows = visible.map((member) => {
-      const actions = button('ⓘ',() => openMemberActions(member,changed),'work-row-action work-member-action')
-      actions.setAttribute('aria-label',`操作 ${member.name}（${member.uid}）`)
-      actions.setAttribute('aria-haspopup','dialog')
       const select = checkBox(`选择 ${member.name}（${member.uid}）`)
       select.value = member.uid
       select.checked = selected.has(member.uid)
@@ -189,9 +185,9 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
       })
       checkBoxes.push(select)
       return [select,member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),member.department,member.cohort,
-        memberStatus[member.status],roleName[member.role],!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领',actions]
+        memberStatus[member.status],roleName[member.role],!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领',memberOperation(member,changed)]
     })
-    const table = rowsTable([selectAll,'UID','姓名','部门','批次','队员状态','角色','账号','操作'],rows,'暂无符合条件的成员')
+    const table = operationTable([selectAll,'UID','姓名','部门','批次','队员状态','角色','账号'],rows,'暂无符合条件的成员')
     if (rows.length) {
       table.classList.add('work-member-table')
       table.tabIndex = 0
@@ -205,6 +201,6 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
   selectAll.addEventListener('change',() => chooseAll(selectAll.checked))
   search.addEventListener('input',filter)
   for (const wheel of [department,cohort]) wheel.addEventListener('change',filter)
-  frame.append(filters,bulk,list)
+  frame.append(filters,list)
   filter()
 }

@@ -54,8 +54,9 @@
   gap: .55rem .75rem;
 }
 .work-toolbar { margin: 1rem 0; }
+.work-operations-end { justify-content: flex-end; }
+.work-split > .work-operations-end { margin-inline-start: auto; }
 .work-card > .work-actions { margin-block-start: 1rem; }
-.work-activity > .work-button { margin-block-start: 1rem; }
 .work-tag {
   flex: none;
   padding: .1rem .58rem;
@@ -323,15 +324,7 @@
   --work-wheel-visible: 2.45;
 }
 .work-member-filters .work-wheel-group { grid-template-columns: repeat(2, minmax(0,1fr)); }
-.work-bulk-actions { margin-block: .35rem .55rem; }
-.work-bulk-actions[hidden] { display: none; }
-.work-bulk-actions .work-meta { margin: 0; }
-.work-member-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .1rem .65rem;
-  min-inline-size: 8rem;
-}
+.work-selection-count { color: var(--work-muted); font-size: .88rem; white-space: nowrap; }
 .work-row-action {
   padding: .18rem 0;
   border: 0;
@@ -342,12 +335,12 @@
   cursor: pointer;
 }
 .work-row-action:hover { text-decoration: underline; text-underline-offset: .22em; }
-.work-member-action {
+.work-operation-trigger {
   min-inline-size: 2.25rem;
   min-block-size: 2rem;
   font-size: 1.13rem;
 }
-.work-member-action:hover { color: var(--museum-accent); text-decoration: none; }
+.work-operation-trigger:hover { color: var(--museum-accent); text-decoration: none; }
 .work-destructive { color: var(--museum-accent); }
 .work-select-member {
   inline-size: 1.1rem;
@@ -362,9 +355,14 @@
   inset-inline-start: 0;
   text-align: center;
 }
-.work-member-table td:first-child { background: var(--museum-paper); }
-.work-member-table tr:nth-child(2n) td:first-child { background: var(--work-surface); }
-.work-member-table :is(th,td):last-child { inline-size: 1%; text-align: center; }
+.work-operation-table :is(th,td):last-child {
+  position: sticky;
+  inset-inline-end: 0;
+  inline-size: 1%;
+  text-align: center;
+}
+.work-member-table td:first-child, .work-operation-table td:last-child { background: var(--museum-paper); }
+.work-member-table tr:nth-child(2n) td:first-child, .work-operation-table tr:nth-child(2n) td:last-child { background: var(--work-surface); }
 .work-library-grid .work-folder-link {
   margin: 0;
   color: inherit;
@@ -390,6 +388,7 @@
 .work-dialog:modal { overscroll-behavior: contain; }
 .work-dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: #26221e64; }
 .work-dialog > header { margin-block-end: .9rem; }
+.work-dialog .work-actions { justify-content: flex-end; }
 .work-invite { margin-block: .65rem; }
 
 @media (max-width: 640px) {

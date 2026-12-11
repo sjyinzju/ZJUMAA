@@ -73,13 +73,14 @@ export function field(data: Field) {
   return wrapper
 }
 
-export function workForm(fields: HTMLElement[], label: string, run: (values: FormData, output: HTMLElement, form: HTMLFormElement) => Promise<void>) {
+export function workForm(fields: HTMLElement[], label: string, run: (values: FormData, output: HTMLElement, form: HTMLFormElement) => Promise<void>,
+  secondaryActions: HTMLElement[] = []) {
   const form = el('form','work-form')
   const output = flash()
   const actions = el('div','work-actions')
   const submit = el('button','work-button work-primary',label)
   submit.type = 'submit'
-  actions.append(submit)
+  actions.append(...secondaryActions,submit)
   form.append(...fields, actions, output)
   form.addEventListener('submit', async (event) => {
     event.preventDefault()
@@ -115,6 +116,12 @@ export function rowsTable(headers: (Node|string)[], rows: (Node|string)[][], emp
   return wrap
 }
 
+export function operationTable(headers: (Node|string)[], rows: (Node|string)[][], empty?: string) {
+  const table = rowsTable([...headers,'操作'],rows,empty)
+  table.classList.add('work-operation-table')
+  return table
+}
+
 export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLElement, confirming = false) {
   const dialog = el('dialog','work-dialog')
   const heading = el('h2','',title)
@@ -133,4 +140,16 @@ export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLE
 
 export function confirmAction(title: string, label: string, run: () => Promise<void>, detail?: string) {
   modal(title, (dialog) => workForm(detail ? [el('p','work-prose',detail)] : [],label,async () => { await run(); dialog.close() }), true)
+}
+
+export function operationButton(title: string, build: (dialog: HTMLDialogElement, next: (open: () => void) => void) => HTMLElement,
+  label = `操作 ${title}`) {
+  const trigger = button('ⓘ',() => modal(title,(dialog) => build(dialog,(open) => {
+    dialog.addEventListener('close',open,{ once:true })
+    dialog.close()
+  })),'work-row-action work-operation-trigger')
+  trigger.title = label
+  trigger.setAttribute('aria-label',label)
+  trigger.setAttribute('aria-haspopup','dialog')
+  return trigger
 }
