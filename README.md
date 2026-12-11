@@ -2,7 +2,7 @@
 
 向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
-工作台支持游客注册和账号管理。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
+工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
 
 ## 本地运行
 
