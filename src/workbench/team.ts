@@ -28,18 +28,20 @@ function frameAt(selected: string) {
 }
 
 function approve(item: RegistrationApplication, members: Member[], changed: () => void) {
-  const open = members.filter((member) => member.enabled && !member.bound && (item.role !== 'admin' || member.role === 'admin'))
-  const matches = open.filter((member) => item.name === member.name && item.department === member.department && item.cohort === member.cohort)
   modal(`审核 ${item.name}`, (dialog) => {
-    if (!open.length) return el('p','work-empty','请先补录可绑定的成员档案')
-    const records = open.map((m) => [m.uid,`${m.uid}　${m.name} · ${m.department} · ${m.cohort}`] as const)
-    const member = wheelField('uid','确认本人档案',records,matches.length === 1 ? matches[0].uid : undefined)
-    return workForm([member], '确认通过', async (data) => {
-      await api(`team/pending/${item.id}/approve`,{ method:'POST',data:{ uid:value(data,'uid') } })
+    if (item.role === 'admin') return el('p','work-prose','请先在成员档案授予管理员资格，再发放个人志愿码。')
+    if (members.some(({ name }) => name === item.name)) {
+      return el('p','work-prose','名册已有同名档案，请先核对身份。确属不同成员时，可在成员档案新增后发码。')
+    }
+    return workForm([
+      el('p','work-meta',`${item.department} · ${item.cohort}`),
+      el('p','work-prose','通过后将创建实习志愿者档案，分配 UID 并开通个人文件夹。'),
+    ], '确认通过', async () => {
+      await api(`team/pending/${item.id}/approve`,{ method:'POST' })
       dialog.close()
       changed()
     })
-  })
+  },true)
 }
 
 function applicationActions(item: RegistrationApplication, members: Member[], changed: () => void) {

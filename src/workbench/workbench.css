@@ -143,7 +143,7 @@
   margin-block: .85rem 0;
 }
 .work-field { display: grid; gap: .3rem; color: var(--work-muted); font-size: .9rem; }
-.work-field > :is(input, textarea), .work-toolbar > input, .work-invite {
+.work-field > :is(input, textarea), .work-toolbar > input {
   width: 100%;
   min-height: 2.55rem;
   padding: .42rem .68rem;
@@ -391,7 +391,7 @@
 .work-dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: #26221e64; }
 .work-dialog > header { margin-block-end: .9rem; }
 .work-dialog .work-actions { justify-content: flex-end; }
-.work-invite { margin-block: .65rem; }
+.work-dialog .work-form + .work-form { padding-block-start: .85rem; border-block-start: 1px solid var(--work-border); }
 
 @media (max-width: 640px) {
   .work-auth-grid { display: block; }

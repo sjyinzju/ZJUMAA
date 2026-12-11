@@ -28,12 +28,11 @@ export function pagesFor(role: Role | 'anonymous') {
   return [...publicPages, ...accountPages]
 }
 
-export function pageHref(id = '', params?: URLSearchParams | Record<string, string>, invite?: string) {
+export function pageHref(id = '', params?: URLSearchParams | Record<string, string>) {
   const query = new URLSearchParams(params).toString()
-  const fragment = invite ? '#' + new URLSearchParams({ invite }) : ''
   const origin = workbenchOrigin()
   const base = origin && id && !publicPageIds.includes(id) ? origin + '/' : import.meta.env.BASE_URL
-  return base + id + (query ? '?' + query : '') + fragment
+  return base + id + (query ? '?' + query : '')
 }
 
 export const workbenchOrigin = () => __WORKBENCH_ORIGIN__
@@ -50,9 +49,7 @@ export function readRoute(url = new URL(location.href)) {
   if (id && !page || !legacy && detail) return
 
   const params = new URLSearchParams(destination.search)
-  const invite = id === 'register'
-    ? (legacy ? params.get('invite') : new URLSearchParams(url.hash.slice(1)).get('invite')) ?? undefined
-    : undefined
+  // Strip retired invitation credentials before converting legacy bookmarks to clean routes.
   params.delete('invite')
   if (legacy && detail) {
     if (id === 'about') params.set('section', detail)
@@ -62,7 +59,7 @@ export function readRoute(url = new URL(location.href)) {
     if (id === 'team' && detail === 'activities' && key) params.set('activity', key)
     if (id === 'team' && detail === 'members' && key) params.set('member', key)
   }
-  return { id, page, params, invite, href: pageHref(id, params, invite) }
+  return { id, page, params, href: pageHref(id, params) }
 }
 
 export type SiteRoute = NonNullable<ReturnType<typeof readRoute>>

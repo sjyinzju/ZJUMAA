@@ -1,5 +1,15 @@
 export const roles = ['visitor', 'volunteer', 'admin'] as const
 export type Role = typeof roles[number]
+export const roleName = { visitor: '游客', volunteer: '志愿者', admin: '管理员' } satisfies Record<Role, string>
+
+export const normalizeVolunteerCode = (code: string) => code.trim().replaceAll('-','').toUpperCase()
+export const formatVolunteerCode = (code: string) => code.replace(/(.{4})(?=.)/g,'$1-')
+export const volunteerCodeSummaryHeader = 'X-Volunteer-Code-Summary'
+export interface VolunteerCodeSummary {
+  generated: number
+  registered: number
+  existing: number
+}
 
 export const registrationChoiceFields = [
   { name: 'department', label: '所属部门' },

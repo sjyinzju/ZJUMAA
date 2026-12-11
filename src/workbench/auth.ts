@@ -1,4 +1,4 @@
-import { registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
+import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
 import { api, ApiError, type WorkbenchContext } from './api'
 import { el, field, link, page, roleName, value, workForm } from './ui'
@@ -15,9 +15,9 @@ function authorizedDestination(account: Account, params: URLSearchParams) {
   return route && destinations.includes(route.id) ? route.href : pageHref('profile')
 }
 
-export async function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext, invite?: string) {
+export async function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext) {
   const proposed = params.get('role') as Role | null
-  const role = proposed && roles.includes(proposed) ? proposed : invite ? 'volunteer' : 'visitor'
+  const role = proposed && roles.includes(proposed) ? proposed : 'visitor'
   if (mode === 'pending') {
     const frame = page('暂未审核通过', '管理员确认身份后可以登录原账号。')
     frame.classList.add('work-narrow')
@@ -36,7 +36,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     for (const choice of roles) {
       const query = new URLSearchParams(params)
       query.set('role',choice)
-      const item = link(`${roleName[choice]}注册`, pageHref('register',query,invite))
+      const item = link(`${roleName[choice]}注册`, pageHref('register',query))
       if (choice === role) item.setAttribute('aria-current','page')
       choices.append(item)
     }
@@ -54,6 +54,22 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     } else {
       throw new ApiError(503, undefined, '团队注册选项暂未配置')
     }
+    const codeField = field({ name:'volunteerCode',label:'志愿码',required:false,autocomplete:'one-time-code',max:19 })
+    const code = codeField.querySelector('input')!
+    const hint = el('p','work-meta','在队成员必填，名单外申请可留空。')
+    hint.id = 'volunteer-code-hint'
+    code.placeholder = 'XXXX-XXXX-XXXX-XXXX'
+    code.autocapitalize = 'none'
+    code.spellcheck = false
+    code.setAttribute('autocorrect','off')
+    code.setAttribute('aria-describedby',hint.id)
+    code.addEventListener('blur', () => {
+      const input = normalizeVolunteerCode(code.value)
+      if (input.length === 16) code.value = formatVolunteerCode(input)
+    })
+    const group = el('div')
+    group.append(codeField,hint)
+    fields.push(group)
   } else {
     fields.push(field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 }))
   }
@@ -62,7 +78,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     const password = value(values,'password')
     if (registering) {
       const details = role === 'visitor' ? { username:value(values,'identifier') } : {
-        name:value(values,'name'), invite,
+        name:value(values,'name'), volunteerCode:value(values,'volunteerCode'),
         ...Object.fromEntries(registrationChoiceFields.map(({ name }) => [name,value(values,name)])),
       }
       const result = await api<{ state: 'active' | 'pending'; uid?: string }>('register',{ method:'POST',data:{ role,password,...details },signal:ctx.signal })

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path'
 
-export const publicUrl = new URL(process.env.PUBLIC_URL ?? 'http://localhost:8080')
+const publicUrl = new URL(process.env.PUBLIC_URL ?? 'http://localhost:8080')
 export const origin = publicUrl.origin
 export const secureCookie = origin.startsWith('https:')
 export const uploads = resolve(process.env.UPLOAD_DIR ?? '.data/uploads')

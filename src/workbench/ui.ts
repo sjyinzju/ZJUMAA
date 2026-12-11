@@ -1,8 +1,7 @@
-import type { Role } from '../../shared/workbench'
 import { dismissOnOutsideClick } from '../dialog'
 import { ApiError } from './api'
 
-export const roleName = { visitor: '游客', volunteer: '志愿者', admin: '管理员' } satisfies Record<Role, string>
+export { roleName } from '../../shared/workbench'
 export const memberStatus = { formal: '正式志愿者', intern: '实习志愿者' }
 export const attendanceName = { pending: '待登记', attended: '已参加', absent: '缺席' }
 export const registrationName = { registered: '已报名', cancelled: '已取消' }
@@ -79,6 +78,7 @@ type SubmitAction = { label: string; value?: string; destructive?: boolean }
 export function workForm(fields: HTMLElement[], submitActions: string | [SubmitAction, ...SubmitAction[]], run: (values: FormData, output: HTMLElement, form: HTMLFormElement) => Promise<void>,
   secondaryActions: HTMLElement[] = []) {
   const form = el('form','work-form')
+  form.method = 'post'
   const output = flash()
   const actions = el('div','work-actions')
   const choices: SubmitAction[] = typeof submitActions === 'string' ? [{ label:submitActions }] : submitActions

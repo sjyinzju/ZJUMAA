@@ -1,6 +1,7 @@
-import { canApplyMemberAction, memberActions, type Activity, type Member, type MemberAction, type Role } from '../../shared/workbench'
+import { canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
+  type Activity, type Member, type MemberAction, type VolunteerCodeSummary } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
-import { api, type WorkbenchContext } from './api'
+import { api, apiResponse, type WorkbenchContext } from './api'
 import { activityRecords } from './profile'
 import { button, confirmAction, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
 import { wheelField, wheelGroup, wheelOptions } from './wheel'
@@ -45,46 +46,49 @@ function memberForm(dialog: HTMLDialogElement, member: Member | undefined, chang
 function batchMemberActions(members: Member[], changed: () => void) {
   const eligible = applicableActions(members)
   const names = members.slice(0,6).map(({ name }) => name).join('、')
-  modal(`批量操作 · ${members.length} 名成员`, (dialog) => workForm([
-    el('p','work-meta',members.length > 6 ? `${names}等 ${members.length} 人` : names),
-    field({ name:'department',label:'新部门',required:false,max:80 }),
-    field({ name:'cohort',label:'新批次',required:false,max:80 }),
-    ...(eligible.includes('remove') ? [el('p','work-meta','删除会将选中的成员移出团队并关闭账号访问。')] : []),
-  ],[
-    { label:'确认调整部门或批次',value:'organization' },
-    ...eligible.map((action) => ({ label:`确认${actionLabels[action]}`,value:action,destructive:action === 'remove' })),
-  ],async (data) => {
-    const action = value(data,'action')
-    await applyMemberAction(members,action,action === 'organization' ? {
-      department:value(data,'department').trim() || undefined, cohort:value(data,'cohort').trim() || undefined,
-    } : undefined)
-    dialog.close()
-    changed()
-  }),true)
+  modal(`批量操作 · ${members.length} 名成员`, (dialog) => {
+    const content = el('div')
+    content.append(workForm([
+      el('p','work-meta',members.length > 6 ? `${names}等 ${members.length} 人` : names),
+      field({ name:'department',label:'新部门',required:false,max:80 }),
+      field({ name:'cohort',label:'新批次',required:false,max:80 }),
+      ...(eligible.includes('remove') ? [el('p','work-meta','删除会将选中的成员移出团队并关闭账号访问。')] : []),
+    ],[
+      { label:'确认调整部门或批次',value:'organization' },
+      ...eligible.map((action) => ({ label:`确认${actionLabels[action]}`,value:action,destructive:action === 'remove' })),
+    ],async (data) => {
+      const action = value(data,'action')
+      await applyMemberAction(members,action,action === 'organization' ? {
+        department:value(data,'department').trim() || undefined, cohort:value(data,'cohort').trim() || undefined,
+      } : undefined)
+      dialog.close()
+      changed()
+    }),workForm([], '导出未注册成员志愿码', async (_values,output) => {
+      const { generated, registered, existing } = await downloadVolunteerCodes('team/members/volunteer-codes/export',members.map(({ uid }) => uid))
+      message(output, `新生成 ${generated} 人 · 已注册跳过 ${registered} 人 · 已有有效码 ${existing} 人`)
+    }))
+    return content
+  },true)
 }
 
-function invitation(member: Member) {
-  modal(`邀请 ${member.name} 认领`, (dialog) => workForm([], '生成私有链接', async (_data,output,form) => {
-    const { token, role } = await api<{ token: string; role: Role }>(`team/members/${member.uid}/invitation`,{ method:'POST' })
-    const code = el('input','work-invite')
-    code.value = new URL(pageHref('register',{ role },token),location.origin).href
-    code.readOnly = true
-    code.setAttribute('aria-label','认领链接')
-    const copy = button('复制链接',async () => {
-      try {
-        await navigator.clipboard.writeText(code.value)
-        copy.textContent = '已复制'
-      } catch {
-        code.focus()
-        code.select()
-        message(output,'已选中链接')
-      }
-    },'work-button work-primary')
-    form.replaceChildren(el('p','','私下发给成员本人，三天内使用。'),code,copy,output)
-    code.focus()
-    code.select()
-    dialog.addEventListener('close',() => { code.value = '' }, { once:true })
-  }))
+async function downloadVolunteerCodes(path: string, uids?: string[]) {
+  const response = await apiResponse(path,{ method:'POST', data:uids ? { uids } : undefined })
+  const summary = response.headers.get(volunteerCodeSummaryHeader)
+  if (!summary) throw new Error('Missing volunteer-code export summary')
+  if (response.status !== 204) {
+    const url = URL.createObjectURL(await response.blob())
+    const download = link('',url)
+    download.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? 'volunteer-codes.xlsx'
+    download.click()
+    window.setTimeout(() => URL.revokeObjectURL(url),1000)
+  }
+  return JSON.parse(summary) as VolunteerCodeSummary
+}
+
+function resetVolunteerCode(member: Member) {
+  confirmAction(`重新生成志愿码 · ${member.name}`, '确认重新生成', async () => {
+    await downloadVolunteerCodes(`team/members/${member.uid}/volunteer-code/reset`)
+  }, '新码下载为 Excel 文件，旧码立即失效。')
 }
 
 function memberOperation(member: Member, changed: () => void, removed = changed) {
@@ -92,7 +96,7 @@ function memberOperation(member: Member, changed: () => void, removed = changed)
     const actions = applicableActions([member]).map((action) => button(actionLabels[action],
       () => next(() => confirmMemberAction(action,member,action === 'remove' ? removed : changed)),
       action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
-    if (member.enabled && !member.bound) actions.unshift(button('生成认领链接',() => next(() => invitation(member)),'work-row-action'))
+    if (member.enabled && !member.bound) actions.unshift(button('重新生成志愿码',() => next(() => resetVolunteerCode(member)),'work-row-action'))
     return memberForm(dialog,member,changed,actions)
   },`操作 ${member.name}（${member.uid}）`)
 }

@@ -3,8 +3,8 @@ import { pageHref, type SiteRoute } from '../portal/routes'
 import type { WorkbenchContext } from './api'
 import { el, link, page } from './ui'
 
-export async function workspace({ id, params, invite, href }: SiteRoute, ctx: WorkbenchContext): Promise<HTMLElement> {
-  if (id === 'login' || id === 'register' || id === 'pending') return (await import('./auth')).authentication(id,params,ctx,invite)
+export async function workspace({ id, params, href }: SiteRoute, ctx: WorkbenchContext): Promise<HTMLElement> {
+  if (id === 'login' || id === 'register' || id === 'pending') return (await import('./auth')).authentication(id,params,ctx)
   if (!ctx.account) {
     ctx.go(pageHref('login',{ next:href }),true)
     return el('div')

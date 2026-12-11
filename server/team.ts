@@ -1,12 +1,14 @@
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import writeXlsxFile from 'write-excel-file/node'
 import { z } from 'zod'
-import { canApplyMemberAction, memberActions, memberStatuses, type Member, type RegistrationApplication, type RosterIssue } from '../shared/workbench.ts'
+import { canApplyMemberAction, memberActions, memberStatuses, roleName, volunteerCodeSummaryHeader,
+  type Member, type RegistrationApplication, type RosterIssue } from '../shared/workbench.ts'
 import { activityHistory, activitySummary } from './activities.ts'
-import { issueInvitation, requireAdmin } from './auth.ts'
+import { activatePendingAccount, issueVolunteerCodes, requireAdmin } from './auth.ts'
 import { allowRosterImport } from './config.ts'
 import { pool, transaction, type Connection } from './db.ts'
 import { HttpError, id, label, memberUid } from './http.ts'
-import { addMember, importRoster, readRoster } from './roster.ts'
+import { addMember, hasRosterMember, importRoster, lockMemberRoster, readRoster } from './roster.ts'
 
 const memberInput = z.object({ name: label(80), department: label(80), cohort: label(80),
   status: z.enum(memberStatuses), role: z.enum(['volunteer', 'admin']).optional(), enabled: z.boolean().default(true) })
@@ -21,6 +23,28 @@ const applicant = `member_id IS NULL AND registration_role IN ('volunteer','admi
 async function revokeMemberAccess(db: Connection, memberIds: string[]) {
   await db.query('DELETE FROM sessions USING users WHERE sessions.user_id=users.id AND users.member_id=ANY($1::bigint[])', [memberIds])
   await db.query('DELETE FROM member_invitations WHERE member_id=ANY($1::bigint[])', [memberIds])
+}
+
+async function exportVolunteerCodes(reply: FastifyReply, uids: string[], reset = false) {
+  const { summary, file } = await transaction(async (db) => {
+    const { issued, summary } = await issueVolunteerCodes(db,uids,reset)
+    if (!issued.length) {
+      if (reset) throw new HttpError(409, '只有未绑定账号的在队成员可以重新生成志愿码')
+      return { summary, file:null }
+    }
+    const rows = [['UID','姓名','部门','批次','角色','志愿码'],
+      ...issued.map(({ uid, name, department, cohort, role, code }) => [uid,name,department,cohort,roleName[role],code])]
+    const file = await writeXlsxFile(rows.map((row) => row.map((value) => ({ type:String, value }))), {
+      sheet:'志愿码', columns:[12,18,24,24,14,25].map((width) => ({ width })),
+    }).toBuffer()
+    return { summary, file }
+  })
+
+  reply.header(volunteerCodeSummaryHeader, JSON.stringify(summary))
+  if (!file) return reply.code(204).send()
+  const filename = reset ? `volunteer-code-${uids[0]}.xlsx` : 'volunteer-codes.xlsx'
+  return reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    .header('Content-Disposition', `attachment; filename="${filename}"`).send(file)
 }
 
 export function teamRoutes(app: FastifyInstance) {
@@ -89,21 +113,29 @@ export function teamRoutes(app: FastifyInstance) {
     return { ok: true }
   })
 
-  app.post<{ Params: { uid: string } }>('/team/members/:uid/invitation', admin, (request) => issueInvitation(memberUid.parse(request.params.uid)))
+  app.post('/team/members/volunteer-codes/export', admin, (request, reply) => {
+    const { uids } = z.object({ uids:z.array(memberUid).min(1) }).parse(request.body)
+    return exportVolunteerCodes(reply,uids)
+  })
+
+  app.post<{ Params: { uid: string } }>('/team/members/:uid/volunteer-code/reset', admin, (request, reply) =>
+    exportVolunteerCodes(reply,[memberUid.parse(request.params.uid)],true))
 
   app.post<{ Params: { id: string } }>('/team/pending/:id/approve', admin, async (request) => {
     const accountId = id.parse(request.params.id)
-    const { uid } = z.object({ uid: memberUid }).parse(request.body)
-    await transaction(async (db) => {
-      const { rows: [member] } = await db.query('SELECT id,role,enabled FROM members WHERE uid=$1 AND removed_at IS NULL FOR UPDATE', [uid])
-      if (!member?.enabled) throw new HttpError(404, '请选择在队成员')
-      const { rows: [pending] } = await db.query(`SELECT registration_role FROM users WHERE id=$1 AND state='pending'
+    z.strictObject({}).parse(request.body ?? {})
+    const uid = await transaction(async (db) => {
+      await lockMemberRoster(db)
+      const { rows: [pending] } = await db.query<Pick<RegistrationApplication,'name'|'department'|'cohort'|'role'>>(`SELECT display_name AS name,requested_department AS department,
+        requested_cohort AS cohort,registration_role AS role FROM users WHERE id=$1 AND state='pending'
         AND ${applicant} FOR UPDATE`, [accountId])
       if (!pending) throw new HttpError(404, '没有找到待审核账号')
-      if (pending.registration_role === 'admin' && member.role !== 'admin') throw new HttpError(403, '这位成员未获管理员预授权')
-      if ((await db.query('SELECT 1 FROM users WHERE member_id=$1', [member.id])).rowCount) throw new HttpError(409, '这位成员已经绑定账号')
-      await db.query("UPDATE users SET member_id=$1,state='active' WHERE id=$2", [member.id, accountId])
-      await db.query('DELETE FROM member_invitations WHERE member_id=$1', [member.id])
+      if (pending.role === 'admin') throw new HttpError(403, '请先在成员档案授予管理员资格，再发放个人志愿码')
+      const { name, department, cohort } = pending
+      if (await hasRosterMember(db,name)) throw new HttpError(409, '名册已有同名档案，请先在成员档案核对身份')
+      const member = await addMember(db,{ name, department, cohort, role:'volunteer', status:'intern' })
+      await activatePendingAccount(db,accountId,member.id)
+      return member.uid
     })
     return { uid }
   })

@@ -15,13 +15,19 @@ async function request(path: string, options: RequestInit) {
   return response
 }
 
-export async function api<T>(path: string, options: { method?: string; data?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+type ApiOptions = { method?: string; data?: unknown; signal?: AbortSignal }
+
+export function apiResponse(path: string, options: ApiOptions = {}) {
   const form = options.data instanceof FormData
-  const response = await request(path, {
+  return request(path, {
     method: options.method ?? 'GET', signal: options.signal,
     headers: options.data !== undefined && !form ? { 'Content-Type': 'application/json' } : undefined,
     body: form ? options.data as FormData : options.data === undefined ? undefined : JSON.stringify(options.data),
   })
+}
+
+export async function api<T>(path: string, options?: ApiOptions): Promise<T> {
+  const response = await apiResponse(path,options)
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new ApiError(response.status, undefined, '工作台暂时连接不上，请稍后再试')
   }

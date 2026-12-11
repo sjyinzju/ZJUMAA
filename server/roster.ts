@@ -15,6 +15,17 @@ const keys = {
 const cell = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : String(value ?? '').trim().normalize('NFKC')
 const identityKey = (identity: Identity) => JSON.stringify([identity.name, identity.department, identity.cohort])
 
+export function lockMemberRoster(db: Connection) {
+  // UID allocation and roster import both take this lock before inserting members.
+  return db.query("SELECT 1 FROM uid_counters WHERE scope='member' FOR UPDATE")
+}
+
+export async function hasRosterMember(db: Connection, name: string, organization?: [department: string, cohort: string]) {
+  const match = organization ? ' AND department=$2 AND cohort=$3' : ''
+  const result = await db.query(`SELECT 1 FROM members WHERE name=$1${match} LIMIT 1`, [name,...(organization ?? [])])
+  return Boolean(result.rowCount)
+}
+
 export async function readRoster(input: string | Buffer) {
   const sheets: string[] = []
   const rows: RosterRow[] = []
