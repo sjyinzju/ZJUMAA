@@ -23,8 +23,7 @@ export async function workspace({ id, params, invite, href }: SiteRoute, ctx: Wo
   }
   if (id === 'login' || id === 'register' || id === 'pending') return (await import('./auth')).authentication(id,params,ctx,invite)
   if (!ctx.account) {
-    const role = id === 'team' ? 'admin' : id === 'profile' ? 'visitor' : 'volunteer'
-    ctx.go(pageHref('login',{ role, next:href }),true)
+    ctx.go(pageHref('login',{ next:href }),true)
     return el('div')
   }
   if (id === 'profile') return (await import('./profile')).profile(ctx)

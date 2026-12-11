@@ -31,7 +31,7 @@ export async function profile(ctx: WorkbenchContext) {
       if (!newPassword && (!username || account.name === username)) { message(notice,'请填写要更改的内容'); return }
       const changed = await api<{ loginAgain: boolean }>('account',{ method:'PATCH',data:{ currentPassword:value(data,'currentPassword'),username,newPassword } })
       dialog.close()
-      if (changed.loginAgain) { ctx.setAccount(null); ctx.go(pageHref('login',{ role:account.role }),true) }
+      if (changed.loginAgain) { ctx.setAccount(null); ctx.go(pageHref('login'),true) }
       else {
         account.name = username ?? account.name
         head.querySelector('h2')!.textContent = account.name

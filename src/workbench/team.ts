@@ -3,6 +3,7 @@ import { currentHref, pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { activityRecords } from './profile'
 import { attendanceName, button, displayDate, el, field, fromLocalDate, link, localDate, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
+import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 interface Team {
   members: Member[]
@@ -32,9 +33,11 @@ function editMember(member: Member | undefined, changed: () => void) {
       field({ name:'name',label:'真实姓名',value:valueOr('name'),max:80 }),
       field({ name:'department',label:'所属部门',value:valueOr('department'),max:80 }),
       field({ name:'cohort',label:'入队批次',value:valueOr('cohort'),max:80 }),
-      field({ name:'status',label:'志愿者状态',options:Object.entries(memberStatus),value:member?.status ?? 'intern' }),
-      field({ name:'role',label:'系统身份',options:[['volunteer','志愿者'],['admin','管理员']],value:member?.role ?? 'volunteer' }),
-      ...(member ? [field({ name:'enabled',label:'在队状态',options:[['true','在队'],['false','停用账号']],value:String(member.enabled) })] : []),
+      wheelGroup(
+        wheelField('status','志愿者状态',Object.entries(memberStatus),member?.status ?? 'intern'),
+        wheelField('role','系统身份',[['volunteer','志愿者'],['admin','管理员']],member?.role ?? 'volunteer'),
+        ...(member ? [wheelField('enabled','在队状态',[['true','在队'],['false','停用账号']],String(member.enabled))] : []),
+      ),
     ],'保存档案',async (data) => {
       await api(member ? `team/members/${member.uid}` : 'team/members', { method:member ? 'PUT' : 'POST', data:{
         name:value(data,'name'),department:value(data,'department'),cohort:value(data,'cohort'),status:value(data,'status'),role:value(data,'role'),
@@ -91,8 +94,9 @@ function approve(item: PendingAccount, members: Member[], changed: () => void) {
   const matches = open.filter((member) => item.name === member.name && item.department === member.department && item.cohort === member.cohort)
   modal(`审核 ${item.name}`, (dialog) => {
     if (!open.length) return el('p','work-empty','请先补录可绑定的成员档案')
-    return workForm([field({ name:'uid',label:'确认本人档案',options:[['','请选择'],...open.map((m) => [m.uid,`${m.uid}　${m.name} · ${m.department} · ${m.cohort}`] as const)],
-      value:matches.length === 1 ? matches[0].uid : '' })], '审核通过', async (data) => {
+    const records = open.map((m) => [m.uid,`${m.uid}　${m.name} · ${m.department} · ${m.cohort}`] as const)
+    const member = wheelField('uid','确认本人档案',records,matches.length === 1 ? matches[0].uid : undefined)
+    return workForm([member], '审核通过', async (data) => {
       await api(`team/pending/${item.id}/approve`,{ method:'POST',data:{ uid:value(data,'uid') } })
       dialog.close()
       changed()
@@ -136,41 +140,39 @@ function members(frame: HTMLElement, data: Team, changed: () => void) {
   search.type = 'search'
   search.placeholder = '搜索姓名或 UID'
   search.setAttribute('aria-label','搜索姓名或 UID')
-  const select = (key: 'department'|'cohort', label: string) => {
-    const item = el('select')
-    item.setAttribute('aria-label',label)
-    item.add(new Option(label,''))
-    for (const text of new Set(data.members.map((member) => member[key]))) item.add(new Option(text,text))
-    return item
-  }
-  const department = select('department','全部部门')
-  const cohort = select('cohort','全部批次')
-  controls.append(search,department,cohort,button('新增成员',() => editMember(undefined,changed),'work-button work-primary'))
+  const filterWheel = (key: 'department'|'cohort', label: string) => wheelField(key,label,
+    [['',`全部${label}`],...wheelOptions(new Set(data.members.map((member) => member[key])))], '')
+  const department = filterWheel('department','部门')
+  const cohort = filterWheel('cohort','批次')
+  controls.append(search,wheelGroup(department,cohort),button('新增成员',() => editMember(undefined,changed),'work-button work-primary'))
   const list = el('div')
   function filter() {
     const keyword = search.value.trim().toLowerCase()
-    const rows = data.members.filter((m) => (!department.value || department.value === m.department) && (!cohort.value || cohort.value === m.cohort)
+    const selectedDepartment = department.querySelector<HTMLInputElement>('input:checked')?.value
+    const selectedCohort = cohort.querySelector<HTMLInputElement>('input:checked')?.value
+    const rows = data.members.filter((m) => (!selectedDepartment || selectedDepartment === m.department) && (!selectedCohort || selectedCohort === m.cohort)
       && (!keyword || `${m.name} ${m.uid}`.toLowerCase().includes(keyword)))
     list.replaceChildren(rowsTable(['UID','姓名','部门','批次','队员状态','角色','账号'],rows.map((m) => [m.uid,
       link(m.name,pageHref('team',{ member:m.uid }),'work-text-link'),m.department,m.cohort,memberStatus[m.status],roleName[m.role],
       !m.enabled ? '已停用' : m.bound ? '已绑定' : '待认领',
     ]), '暂无符合条件的成员'))
   }
-  for (const input of [search,department,cohort]) input.addEventListener('input',filter)
+  search.addEventListener('input',filter)
+  for (const wheel of [department,cohort]) wheel.addEventListener('change',filter)
   frame.append(controls,list)
   filter()
 }
 
 function editActivity(activity: Activity | undefined, changed: () => void) {
   modal(activity ? '编辑活动' : '创建活动',(dialog) => workForm([
-    field({ name:'type',label:'活动类别',options:Object.entries(activityNames),value:activity?.type }),
+    wheelField('type','活动类别',Object.entries(activityNames),activity?.type ?? activityTypes[0]),
     field({ name:'title',label:'标题',value:activity?.title,max:120 }),
     field({ name:'description',label:'活动说明',type:'textarea',value:activity?.description,required:false,max:4000 }),
     field({ name:'location',label:'地点',value:activity?.location,max:180 }),
     field({ name:'startsAt',label:'开始时间（北京时间）',type:'datetime-local',value:localDate(activity?.startsAt ?? null) }),
     field({ name:'endsAt',label:'结束时间',type:'datetime-local',required:false,value:localDate(activity?.endsAt ?? null) }),
     field({ name:'signupUntil',label:'报名截止',type:'datetime-local',required:false,value:localDate(activity?.signupUntil ?? null) }),
-    field({name:'published',label:'发布状态',options:[['false','草稿'],['true','已发布']],value:String(activity?.published ?? false)}),
+    wheelField('published','发布状态',[['false','草稿'],['true','已发布']],String(activity?.published ?? false)),
   ],'保存活动',async (data) => {
     await api(activity ? `team/activities/${activity.id}` : 'team/activities',{ method:activity ? 'PUT' : 'POST',data:{
       type:value(data,'type'),title:value(data,'title'),description:value(data,'description'),location:value(data,'location'),
@@ -184,8 +186,10 @@ function editActivity(activity: Activity | undefined, changed: () => void) {
 
 function manageRegistration(activity: string, row: Registration, changed: () => void) {
   modal(`登记 ${row.name}`,(dialog) => workForm([
-    field({name:'status',label:'报名状态',options:registrationStatuses.map((status)=>[status,registrationName[status]]),value:row.status}),
-    field({name:'attendance',label:'参与情况',options:attendances.map((status)=>[status,attendanceName[status]]),value:row.attendance}),
+    wheelGroup(
+      wheelField('status','报名状态',registrationStatuses.map((status)=>[status,registrationName[status]]),row.status),
+      wheelField('attendance','参与情况',attendances.map((status)=>[status,attendanceName[status]]),row.attendance),
+    ),
     field({name:'result',label:'结果与备注',type:'textarea',required:false,value:row.result,max:1000}),
   ],'保存记录',async (data)=>{
     await api(`team/activities/${activity}/registrations/${row.uid}`,{method:'PUT',data:{

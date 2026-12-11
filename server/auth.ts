@@ -2,7 +2,7 @@ import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { registrationChoiceFields, roles, type Account, type Member, type RegistrationChoiceField, type Role } from '../shared/workbench.ts'
+import { registrationChoiceFields, type Account, type Member, type RegistrationChoiceField, type Role } from '../shared/workbench.ts'
 import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction, type Connection } from './db.ts'
 import { duplicate, HttpError, label, password } from './http.ts'
@@ -193,7 +193,7 @@ const registration = z.discriminatedUnion('role', [
   z.object({ role: z.literal('volunteer'), ...staffFields }),
   z.object({ role: z.literal('admin'), ...staffFields }),
 ])
-const login = z.object({ role: z.enum(roles), identifier: label(80), password })
+const login = z.object({ identifier: label(80), password })
 const optionOrder = new Intl.Collator('zh-CN', { numeric: true }).compare
 
 export function authRoutes(app: FastifyInstance) {
@@ -247,16 +247,24 @@ export function authRoutes(app: FastifyInstance) {
 
   app.post('/login', rate, async (request, reply) => {
     const data = login.parse(request.body)
-    const selector = data.role === 'visitor' ? 'lower(u.username)=lower($1)' : /^1\d{5}$/.test(data.identifier)
-      ? 'm.uid=$1' : 'coalesce(m.name,u.display_name)=$1'
-    const { rows } = await pool.query<LoginRow>(`SELECT ${accountFields}, u.requested_department, u.requested_cohort
+    const { rows } = await pool.query<LoginRow & { matched_uid: boolean }>(`
+      SELECT ${accountFields}, u.requested_department, u.requested_cohort,
+        coalesce(m.uid,u.visitor_uid) IS NOT DISTINCT FROM $1 AS matched_uid
       FROM users u LEFT JOIN members m ON m.id=u.member_id
-      WHERE ${selector} AND coalesce(m.role,u.registration_role)=$2 AND u.password_hash IS NOT NULL
-      ORDER BY (u.state='active') DESC, u.id DESC LIMIT 2`, [data.identifier, data.role])
-    const [row, other] = rows
+      WHERE u.password_hash IS NOT NULL AND (m.uid=$1 OR u.visitor_uid=$1 OR lower(u.username)=lower($1)
+        OR (u.registration_role IN ('volunteer','admin') AND coalesce(m.name,u.display_name)=$1))
+      ORDER BY matched_uid DESC, (u.state='active') DESC, u.id DESC LIMIT 2`, [data.identifier])
+    let [row, other] = rows
     if (!row) throw new HttpError(404, '账号尚未注册，请先注册', 'unregistered')
-    if (row.state === 'active' && other?.state === 'active') throw new HttpError(400, '有同名账号，请使用六位 UID 登录')
-    if (!await checksPassword(data.password, row.password_hash)) throw new HttpError(401, '账号或密码有误')
+    if (!row.matched_uid && row.state === 'active' && other?.state === 'active') {
+      throw new HttpError(400, '有同名账号，请使用六位 UID 登录')
+    }
+    if (!await checksPassword(data.password, row.password_hash)) {
+      if (row.matched_uid || other?.state !== 'pending' || !await checksPassword(data.password, other.password_hash)) {
+        throw new HttpError(401, '账号或密码有误')
+      }
+      row = other
+    }
     if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
     const active = await startSession(request, reply, row)
     return { account: publicAccount(accountView(active)) }

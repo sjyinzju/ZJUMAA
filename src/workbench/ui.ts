@@ -55,22 +55,19 @@ export function problem(error: unknown) {
   return error instanceof ApiError ? error.message : '暂时无法完成操作，请重试'
 }
 
-type Field = { name: string; label: string; value?: string; type?: string; required?: boolean; autocomplete?: string; options?: readonly (readonly [string,string])[]; max?: number; min?: number; accept?: string }
+type Field = { name: string; label: string; value?: string; type?: string; required?: boolean; autocomplete?: string; max?: number; min?: number; accept?: string }
 export function field(data: Field) {
   const wrapper = el('label', 'work-field')
-  const control = data.options ? el('select') : data.type === 'textarea' ? el('textarea') : el('input')
+  const control = data.type === 'textarea' ? el('textarea') : el('input')
   control.name = data.name
   control.required = data.required !== false
-  if (control instanceof HTMLSelectElement) {
-    for (const [value, text] of data.options ?? []) control.add(new Option(text,value))
-  }
   if (control instanceof HTMLInputElement) {
     control.type = data.type ?? 'text'
     if (data.min) control.minLength = data.min
     if (data.accept) control.accept = data.accept
     if (data.autocomplete) control.setAttribute('autocomplete',data.autocomplete)
   }
-  if (!(control instanceof HTMLSelectElement) && data.max) control.maxLength = data.max
+  if (data.max) control.maxLength = data.max
   if (data.value !== undefined) control.value = data.value
   wrapper.append(el('span','',data.label),control)
   return wrapper

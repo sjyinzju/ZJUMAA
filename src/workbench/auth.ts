@@ -2,7 +2,7 @@ import { registrationChoiceFields, roles, type Account, type RegistrationOptions
 import { pageHref, readRoute } from '../portal/routes'
 import { api, apiBase, ApiError, crossOriginApi, type WorkbenchContext } from './api'
 import { el, field, link, message, page, roleName, value, workForm } from './ui'
-import { wheelField } from './wheel'
+import { wheelField, wheelOptions } from './wheel'
 
 let registrationOptions: RegistrationOptions | undefined
 
@@ -21,7 +21,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
   if (mode === 'pending') {
     const frame = page('暂未审核通过', '管理员确认身份后可以登录原账号。')
     frame.classList.add('work-narrow')
-    frame.append(link('返回登录', pageHref('login',{ role }), 'work-button work-primary'))
+    frame.append(link('返回登录', pageHref('login'), 'work-button work-primary'))
     return frame
   }
   const registering = mode === 'register'
@@ -30,14 +30,17 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
   frame.classList.add('work-auth')
   const grid = el('div','work-auth-grid')
   const panel = el('div','work-auth-panel')
-  const choices = el('nav','work-tabs')
-  choices.setAttribute('aria-label','选择身份')
-  for (const choice of roles) {
-    const query = new URLSearchParams(params)
-    query.set('role',choice)
-    const item = link(`${roleName[choice]}${title}`, pageHref(mode,query,invite))
-    if (choice === role) item.setAttribute('aria-current','page')
-    choices.append(item)
+  if (registering) {
+    const choices = el('nav','work-tabs')
+    choices.setAttribute('aria-label','选择注册身份')
+    for (const choice of roles) {
+      const query = new URLSearchParams(params)
+      query.set('role',choice)
+      const item = link(`${roleName[choice]}注册`, pageHref('register',query,invite))
+      if (choice === role) item.setAttribute('aria-current','page')
+      choices.append(item)
+    }
+    panel.append(choices)
   }
   const fields = []
   if (registering && role !== 'visitor') {
@@ -46,13 +49,13 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     if (registrationChoiceFields.every(({ name }) => options[name].length)) {
       registrationOptions = options
       const wheels = el('div', 'work-register-wheels')
-      wheels.append(...registrationChoiceFields.map(({ name, label }) => wheelField(name,label,options[name])))
+      wheels.append(...registrationChoiceFields.map(({ name, label }) => wheelField(name,label,wheelOptions(options[name]))))
       fields.push(wheels)
     } else {
       throw new ApiError(503, undefined, '团队注册选项暂未配置')
     }
   } else {
-    fields.push(field({ name:'identifier',label: role === 'visitor' ? '用户名' : '姓名或六位 UID', autocomplete:'username',max:80 }))
+    fields.push(field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 }))
   }
   fields.push(field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 }))
   const form = workForm(fields,title,async (values,output) => {
@@ -63,20 +66,19 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
         ...Object.fromEntries(registrationChoiceFields.map(({ name }) => [name,value(values,name)])),
       }
       const result = await api<{ state: 'active' | 'pending'; uid?: string }>('register',{ method:'POST',data:{ role,password,...details },signal:ctx.signal })
-      if (result.state === 'pending') return ctx.go(pageHref('pending',{ role }),true)
+      if (result.state === 'pending') return ctx.go(pageHref('pending'),true)
       panel.replaceChildren(el('h2','','注册成功'),
-        el('p','work-uid',`UID ${result.uid}`), link('前往登录',pageHref('login',{ role }),'work-button work-primary'))
+        el('p','work-uid',`UID ${result.uid}`), link('前往登录',pageHref('login'),'work-button work-primary'))
       panel.classList.remove('work-in')
       requestAnimationFrame(() => panel.classList.add('work-in'))
       return
     }
     try {
-      const result = await api<{ account: Account }>('login',{ method:'POST',data:{ role,identifier:value(values,'identifier'),password },signal:ctx.signal })
+      const result = await api<{ account: Account }>('login',{ method:'POST',data:{ identifier:value(values,'identifier'),password },signal:ctx.signal })
       if (crossOriginApi) {
         const { account } = await api<{ account: Account | null }>('session',{ signal:ctx.signal })
         if (!account) {
           const directLogin = new URL('login',apiBase)
-          directLogin.searchParams.set('role',role)
           message(output,'当前浏览器阻止了登录会话。',true)
           output.append(' ',link('打开独立工作台',directLogin.href,'work-text-link'))
           return
@@ -85,12 +87,12 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
       ctx.setAccount(result.account)
       ctx.go(authorizedDestination(result.account,params),true)
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'pending') return ctx.go(pageHref('pending',{ role }),true)
+      if (error instanceof ApiError && error.code === 'pending') return ctx.go(pageHref('pending'),true)
       throw error
     }
   })
   const after = registering ? '已注册？登录' : '没有账号？注册'
-  panel.append(choices, form, link(after,pageHref(registering ? 'login' : 'register',{ role }),'work-text-link'))
+  panel.append(form, link(after,pageHref(registering ? 'login' : 'register'),'work-text-link'))
   const image = el('img','work-auth-image')
   image.src = `${import.meta.env.BASE_URL}about/museum.webp`
   image.alt = '浙江大学艺术与考古博物馆外景'
