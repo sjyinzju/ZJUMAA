@@ -1,8 +1,9 @@
+import './auth.css'
 import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
 import { api, ApiError, crossOriginApi, type WorkbenchContext } from './api'
-import { el, field, link, page, roleName, value, workForm } from './ui'
-import { wheelField, wheelOptions } from './wheel'
+import { button, el, field, link, page, problem, roleName, value, workForm } from './ui'
+import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 let registrationOptions: RegistrationOptions | undefined
 
@@ -15,28 +16,64 @@ function authorizedDestination(account: Account, params: URLSearchParams) {
   return route && destinations.includes(route.id) ? route.href : pageHref('profile')
 }
 
+function authPage(title: string, description?: string) {
+  const frame = page(title, description)
+  frame.classList.add('work-auth')
+  const grid = el('div','work-auth-grid')
+  const panel = el('div','work-auth-panel')
+  panel.append(frame.firstElementChild!)
+
+  const feature = el('figure','work-auth-feature')
+  const image = el('img','work-auth-image')
+  image.src = `${import.meta.env.BASE_URL}about/gallery.webp`
+  image.alt = '斜阳照进艺博馆玻璃长廊，在石地上投下窗影'
+  image.width = 720
+  image.height = 480
+  image.decoding = 'async'
+  const caption = el('figcaption','work-auth-caption')
+  caption.append(el('span','','浙江大学艺术与考古博物馆'), el('span','','馆内长廊'))
+  feature.append(image, caption)
+  grid.append(panel, feature)
+  frame.append(grid)
+  return { frame, panel }
+}
+
+function passwordField(registering: boolean) {
+  const wrapper = el('div','work-password-field')
+  const label = field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 })
+  const password = label.querySelector('input')!
+  const toggle = button('显示密码',() => {
+    const revealing = password.type === 'password'
+    password.type = revealing ? 'text' : 'password'
+    toggle.textContent = revealing ? '隐藏密码' : '显示密码'
+  },'work-password-toggle')
+  wrapper.append(label, toggle)
+  return wrapper
+}
+
 export async function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext) {
   const proposed = params.get('role') as Role | null
   const role = proposed && roles.includes(proposed) ? proposed : 'visitor'
+  const next = params.get('next')
+  const continuation = next ? { next } : undefined
   if (mode === 'pending') {
-    const frame = page('暂未审核通过', '管理员确认身份后可以登录原账号。')
-    frame.classList.add('work-narrow')
-    frame.append(link('返回登录', pageHref('login'), 'work-button work-primary'))
+    const { frame, panel } = authPage('注册审核', '管理员确认身份后可以登录原账号。')
+    panel.append(link('返回登录', pageHref('login',continuation), 'work-button work-primary'))
     return frame
   }
   const registering = mode === 'register'
   const title = registering ? '注册' : '登录'
-  const frame = page(title)
-  frame.classList.add('work-auth')
-  const grid = el('div','work-auth-grid')
-  const panel = el('div','work-auth-panel')
+  const { frame, panel } = authPage(registering ? '创建账号' : '登录工作台')
+  const switchMode = el('p','work-auth-switch')
+  switchMode.append(registering ? '已有账号？' : '还没有账号？',
+    link(registering ? '登录' : '注册',pageHref(registering ? 'login' : 'register',continuation),'work-text-link'))
   if (registering) {
     const choices = el('nav','work-tabs')
     choices.setAttribute('aria-label','选择注册身份')
     for (const choice of roles) {
       const query = new URLSearchParams(params)
       query.set('role',choice)
-      const item = link(`${roleName[choice]}注册`, pageHref('register',query))
+      const item = link(roleName[choice], pageHref('register',query))
       if (choice === role) item.setAttribute('aria-current','page')
       choices.append(item)
     }
@@ -44,15 +81,19 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
   }
   const fields = []
   if (registering && role !== 'visitor') {
-    const options = registrationOptions ?? await api<RegistrationOptions>('registration-options', { signal: ctx.signal })
-    fields.push(field({ name:'name',label:'真实姓名',autocomplete:'name',max:80 }))
-    if (registrationChoiceFields.every(({ name }) => options[name].length)) {
+    try {
+      const options = registrationOptions ?? await api<RegistrationOptions>('registration-options', { signal: ctx.signal })
+      if (!registrationChoiceFields.every(({ name }) => options[name].length)) {
+        throw new ApiError(503, undefined, '团队注册选项暂未配置')
+      }
       registrationOptions = options
-      const wheels = el('div', 'work-register-wheels')
-      wheels.append(...registrationChoiceFields.map(({ name, label }) => wheelField(name,label,wheelOptions(options[name]))))
-      fields.push(wheels)
-    } else {
-      throw new ApiError(503, undefined, '团队注册选项暂未配置')
+      fields.push(field({ name:'name',label:'真实姓名',autocomplete:'name',max:80 }),
+        wheelGroup(...registrationChoiceFields.map(({ name, label }) => wheelField(name,label,wheelOptions(options[name])))))
+    } catch (error) {
+      if (ctx.signal.aborted) throw error
+      panel.append(el('p','work-feedback work-error',problem(error)),
+        button('重试',() => ctx.go(pageHref('register',params),true)), switchMode)
+      return frame
     }
     const codeField = field({ name:'volunteerCode',label:'志愿码',required:false,autocomplete:'one-time-code',max:19 })
     const code = codeField.querySelector('input')!
@@ -71,9 +112,13 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     group.append(codeField,hint)
     fields.push(group)
   } else {
-    fields.push(field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 }))
+    const identifier = field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 })
+    const input = identifier.querySelector('input')!
+    input.autocapitalize = 'none'
+    input.spellcheck = false
+    fields.push(identifier)
   }
-  fields.push(field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 }))
+  fields.push(passwordField(registering))
   const form = workForm(fields,title,async (values) => {
     const password = value(values,'password')
     if (registering) {
@@ -82,11 +127,15 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
         ...Object.fromEntries(registrationChoiceFields.map(({ name }) => [name,value(values,name)])),
       }
       const result = await api<{ state: 'active' | 'pending'; uid?: string }>('register',{ method:'POST',data:{ role,password,...details },signal:ctx.signal })
-      if (result.state === 'pending') return ctx.go(pageHref('pending'),true)
-      panel.replaceChildren(el('h2','','注册成功'),
-        el('p','work-uid',`UID ${result.uid}`), link('前往登录',pageHref('login'),'work-button work-primary'))
-      panel.classList.remove('work-in')
-      requestAnimationFrame(() => panel.classList.add('work-in'))
+      if (result.state === 'pending') return ctx.go(pageHref('pending',continuation),true)
+      const complete = el('div','work-auth-complete work-in')
+      const heading = el('header','work-heading')
+      const summary = el('h1','','注册成功')
+      summary.tabIndex = -1
+      heading.append(summary, el('p','work-uid',`UID ${result.uid}`))
+      complete.append(heading, link('前往登录',pageHref('login',continuation),'work-button work-primary'))
+      panel.replaceChildren(complete)
+      summary.focus({ preventScroll:true })
       return
     }
     try {
@@ -98,17 +147,10 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
       ctx.setAccount(account)
       ctx.go(authorizedDestination(account,params),true)
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'pending') return ctx.go(pageHref('pending'),true)
+      if (error instanceof ApiError && error.code === 'pending') return ctx.go(pageHref('pending',continuation),true)
       throw error
     }
   })
-  const after = registering ? '已注册？登录' : '没有账号？注册'
-  panel.append(form, link(after,pageHref(registering ? 'login' : 'register'),'work-text-link'))
-  const image = el('img','work-auth-image')
-  image.src = `${import.meta.env.BASE_URL}about/museum.webp`
-  image.alt = '浙江大学艺术与考古博物馆外景'
-  image.decoding = 'async'
-  grid.append(panel,image)
-  frame.append(grid)
+  panel.append(form, switchMode)
   return frame
 }

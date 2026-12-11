@@ -1,5 +1,6 @@
 import { dismissOnOutsideClick } from '../dialog'
 import { ApiError } from './api'
+import { icon } from './icons'
 
 export { roleName } from '../../shared/workbench'
 export const memberStatus = { formal: '正式志愿者', intern: '实习志愿者' }
@@ -42,8 +43,10 @@ export function button(text: string, action: () => void, className = 'work-butto
 export function page(title: string, description?: string) {
   const frame = el('section', 'workbench')
   const heading = el('header', 'work-heading')
-  heading.append(el('h1', '', title))
-  if (description) heading.append(el('p', '', description))
+  const copy = el('div')
+  copy.append(el('h1', '', title))
+  if (description) copy.append(el('p', '', description))
+  heading.append(copy)
   frame.append(heading)
   return frame
 }
@@ -107,19 +110,26 @@ export function workForm(fields: HTMLElement[], submitActions: string | [SubmitA
     if (submits[0].disabled) return
     const values = new FormData(form,event.submitter)
     for (const submit of submits) submit.disabled = true
+    form.classList.add('work-submitting')
     message(output,'')
     try { await run(values,output,form) }
     catch (error) { message(output,problem(error),true) }
-    finally { for (const submit of submits) submit.disabled = false }
+    finally {
+      for (const submit of submits) submit.disabled = false
+      form.classList.remove('work-submitting')
+    }
   })
   return form
 }
 
 export const value = (form: FormData, key: string) => String(form.get(key) ?? '')
 
-export function rowsTable(headers: (Node|string)[], rows: (Node|string)[][], empty = '暂无记录') {
+export function rowsTable(headers: (Node|string)[], rows: (Node|string)[][], empty = '暂无记录', label = '数据表格') {
   if (!rows.length) return el('p','work-empty',empty)
   const wrap = el('div','work-table-wrap')
+  wrap.tabIndex = 0
+  wrap.setAttribute('role','region')
+  wrap.setAttribute('aria-label',label)
   const table = el('table','work-table')
   const header = table.createTHead().insertRow()
   for (const title of headers) {
@@ -143,13 +153,19 @@ export function operationTable(headers: (Node|string)[], rows: (Node|string)[][]
   return table
 }
 
+let dialogCount = 0
+
 export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLElement, confirming = false) {
   const dialog = el('dialog','work-dialog')
   const heading = el('h2','',title)
-  heading.id = 'work-dialog-title'
+  heading.id = `work-dialog-title-${++dialogCount}`
   dialog.setAttribute('aria-labelledby',heading.id)
   const header = el('header','work-split')
-  const close = button(confirming ? '取消' : '关闭', () => dialog.close(),'work-button work-quiet')
+  const close = button(confirming ? '取消' : '', () => dialog.close(),'work-button work-quiet')
+  if (!confirming) {
+    close.append(icon('close'))
+    close.setAttribute('aria-label','关闭')
+  }
   close.autofocus = confirming
   header.append(heading, close)
   dialog.append(header,build(dialog))
@@ -166,10 +182,11 @@ export function confirmAction(title: string, label: string, run: () => Promise<v
 
 export function operationButton(title: string, build: (dialog: HTMLDialogElement, next: (open: () => void) => void) => HTMLElement,
   label = `操作 ${title}`) {
-  const trigger = button('ⓘ',() => modal(title,(dialog) => build(dialog,(open) => {
+  const trigger = button('',() => modal(title,(dialog) => build(dialog,(open) => {
     dialog.addEventListener('close',open,{ once:true })
     dialog.close()
   })),'work-row-action work-operation-trigger')
+  trigger.append(icon('more'))
   trigger.title = label
   trigger.setAttribute('aria-label',label)
   trigger.setAttribute('aria-haspopup','dialog')

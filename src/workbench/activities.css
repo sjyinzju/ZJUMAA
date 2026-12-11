@@ -1,0 +1,90 @@
+.work-activity-group + .work-activity-group { margin-block-start: 2.35rem; }
+.work-activity-group > h2 { margin-block: 0 .9rem; }
+
+.work-activity-card {
+  display: grid;
+  grid-template-columns: clamp(4.55rem, 7.8vw, 6.3rem) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 1rem clamp(1rem, 2.5vw, 2rem);
+}
+
+.work-activity-day {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  min-block-size: 5.9rem;
+  padding: .6rem .2rem;
+  border: 1px solid var(--work-line);
+  border-radius: .6rem;
+  background: var(--work-bg);
+  color: var(--work-accent);
+  font-variant-numeric: tabular-nums;
+}
+.work-activity-day span { font-size: clamp(.72rem, 1.05vw, .82rem); }
+.work-activity-day strong {
+  grid-row: 1;
+  font: 700 clamp(1.7rem, 3.2vw, 2.85rem)/1.05 var(--museum-serif);
+}
+
+.work-activity-info { min-inline-size: 0; overflow-wrap: anywhere; }
+.work-activity-info h3 {
+  margin: .5rem 0 0;
+  font: 700 clamp(1.15rem, 2.1vw, 1.5rem)/1.4 var(--museum-serif);
+  text-wrap: pretty;
+}
+.work-activity-info .work-prose {
+  max-inline-size: 65ch;
+  margin-block-end: 0;
+}
+.work-activity-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+}
+.work-activity-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem .4rem;
+  margin: .3rem 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.work-activity-location::before {
+  margin-inline: .12rem .55rem;
+  color: var(--work-muted);
+  content: '·';
+}
+.work-activity-signup {
+  display: grid;
+  justify-items: end;
+  align-self: center;
+  gap: .4rem;
+}
+.work-activity-signup .work-meta {
+  margin: 0;
+  font-size: .78rem;
+  font-variant-numeric: tabular-nums;
+}
+.work-activity-result {
+  margin: .6rem 0 0;
+  padding-inline-start: .65rem;
+  border-inline-start: 2px solid var(--work-line);
+  white-space: pre-line;
+}
+.work-activity-empty {
+  display: grid;
+  justify-items: center;
+  gap: .65rem;
+  padding-block: clamp(2.8rem, 8vw, 5rem);
+}
+.work-activity-empty .work-icon { color: var(--work-accent); }
+.work-activity-empty > h2 { margin: 0; }
+
+@media (max-width: 760px) {
+  .work-activity-card { grid-template-columns: 4.6rem minmax(0, 1fr); }
+  .work-activity-day { min-block-size: 4.8rem; }
+  .work-activity-signup {
+    grid-column: 2;
+    justify-items: start;
+  }
+}

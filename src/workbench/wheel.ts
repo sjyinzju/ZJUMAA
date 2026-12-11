@@ -17,14 +17,12 @@ export function wheelField(name: string, caption: string, options: readonly Whee
   const initial = options.findIndex(([key]) => key === value)
   let selected = Math.max(0, initial)
   let lastWheel = -Infinity
-  let frame = 0
   let settleTimer = 0
   let movingToSelection = false
 
   const choices: readonly (readonly [string | null, string])[] = initial < 0 ? [[null, '请选择'], ...options] : options
   const rows = choices.map(([key, title], index) => {
     const row = el(key === null ? 'div' : 'label', 'work-wheel-option')
-    const text = el('span', '', title)
     row.title = title
     let radio = null
     if (key !== null) {
@@ -42,9 +40,9 @@ export function wheelField(name: string, caption: string, options: readonly Whee
     } else {
       row.setAttribute('aria-hidden', 'true')
     }
-    row.append(text)
+    row.append(el('span', '', title))
     track.append(row)
-    return { row, radio, text }
+    return { row, radio }
   })
 
   const rowHeight = () => rows[0].row.getBoundingClientRect().height
@@ -66,19 +64,6 @@ export function wheelField(name: string, caption: string, options: readonly Whee
     track.scrollTo({ top, behavior })
   }
 
-  function draw() {
-    frame = 0
-    const height = rowHeight()
-    if (!height) return
-    const center = track.scrollTop / height
-    const middle = Math.round(center)
-    for (let index = Math.max(0, middle - 2); index <= Math.min(rows.length - 1, middle + 2); index++) {
-      const offset = Math.max(-2, Math.min(2, index - center))
-      rows[index].text.style.setProperty('--wheel-tilt', `${-offset * 39}deg`)
-      rows[index].text.style.setProperty('--wheel-depth', String(Math.abs(offset)))
-    }
-  }
-
   function settle() {
     const height = rowHeight()
     if (!height) return
@@ -91,15 +76,11 @@ export function wheelField(name: string, caption: string, options: readonly Whee
     }
   }
 
-  const scrollEnd = 'onscrollend' in HTMLElement.prototype
-  track.addEventListener('scroll', () => {
-    if (!frame) frame = requestAnimationFrame(draw)
-    if (!scrollEnd) {
-      window.clearTimeout(settleTimer)
-      settleTimer = window.setTimeout(settle, 120)
-    }
+  if ('onscrollend' in HTMLElement.prototype) track.addEventListener('scrollend', settle)
+  else track.addEventListener('scroll', () => {
+    window.clearTimeout(settleTimer)
+    settleTimer = window.setTimeout(settle, 120)
   }, { passive:true })
-  if (scrollEnd) track.addEventListener('scrollend', settle)
   track.addEventListener('pointerdown', (event) => {
     if (event.pointerType !== 'mouse') movingToSelection = false
   })
@@ -118,9 +99,6 @@ export function wheelField(name: string, caption: string, options: readonly Whee
 
   viewport.append(track)
   group.append(el('legend', '', caption), viewport)
-  requestAnimationFrame(() => {
-    move('instant')
-    draw()
-  })
+  requestAnimationFrame(() => move('instant'))
   return group
 }

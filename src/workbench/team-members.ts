@@ -2,9 +2,10 @@ import { canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
   type Activity, type Member, type MemberAction, type VolunteerCodeSummary } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
+import { icon } from './icons'
 import { activityRecords } from './profile'
 import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
-import { wheelField, wheelGroup, wheelOptions } from './wheel'
+import { wheelField, wheelGroup } from './wheel'
 
 const actionLabels = { formalize:'转正', promote:'设为管理员', remove:'删除' } satisfies Record<MemberAction, string>
 
@@ -103,13 +104,22 @@ export async function memberDetails(frame: HTMLElement, uid: string, ctx: Workbe
   const changed = () => ctx.go(currentHref(),true)
   const head = el('div','work-split')
   const controls = el('div','work-actions work-operations-end')
-  controls.append(link('返回成员档案',pageHref('team'),'work-button'),memberOperation(member,changed,() => ctx.go(pageHref('team'),true)))
-  head.append(el('h2','',member.name),controls)
+  controls.append(memberOperation(member,changed,() => ctx.go(pageHref('team'),true)))
+  const identity = el('div','work-actions')
+  identity.append(el('h2','',member.name),el('span','work-tag',roleName[member.role]))
+  head.append(identity,controls)
   const card = el('section','work-card')
-  card.append(head,el('p','work-meta',`${member.uid} · ${member.department} · ${member.cohort} · ${memberStatus[member.status]} · ${roleName[member.role]}`))
+  const facts = el('dl','work-data')
+  for (const [label, detail] of [
+    ['UID',member.uid],
+    ['所属部门',member.department],
+    ['入队批次',member.cohort],
+    ['队员状态',memberStatus[member.status]],
+  ]) facts.append(el('dt','',label),el('dd','',detail))
+  card.append(head,facts)
   const section = el('section','work-section')
-  section.append(el('h2','','考核、导览与坐班记录'),activityRecords(history))
-  frame.append(card,section)
+  section.append(el('h2','','活动记录'),activityRecords(history))
+  frame.append(link('返回成员档案',pageHref('team'),'work-team-back work-text-link'),card,section)
   return frame
 }
 
@@ -121,44 +131,81 @@ function checkBox(caption: string) {
 }
 
 export function memberList(frame: HTMLElement, roster: Member[], changed: () => void) {
-  const filters = el('div','work-toolbar work-member-filters')
-  const search = el('input')
+  const section = el('section','work-section')
+  const heading = el('div','work-split')
+  const add = button('新增成员',() => modal('新增成员',(dialog) => memberForm(dialog,undefined,changed)),'work-button work-primary')
+  add.prepend(icon('plus'))
+  heading.append(el('h2','','成员名册'),add)
+  const filters = el('div','work-toolbar work-team-filters')
+  const searchField = el('label','work-team-search work-field')
+  const search = el('input','work-team-search-input')
   search.type = 'search'
   search.placeholder = '搜索姓名或 UID'
-  search.setAttribute('aria-label','搜索姓名或 UID')
-  const filterWheel = (key: 'department'|'cohort', label: string) => {
-    const wheel = wheelField(key,label,[['',`全部${label}`],...wheelOptions(new Set(roster.map((member) => member[key])))], '')
-    wheel.querySelector('legend')?.classList.add('accessible')
-    return wheel
+  searchField.append(el('span','accessible','搜索姓名或 UID'),icon('search'),search)
+  const filterField = (key: 'department'|'cohort', label: string) => {
+    const select = el('select')
+    select.setAttribute('aria-label',label)
+    select.add(new Option(`全部${label}`,''))
+    for (const option of new Set(roster.map((member) => member[key]))) select.add(new Option(option,option))
+    return select
   }
-  const department = filterWheel('department','部门')
-  const cohort = filterWheel('cohort','批次')
+  const department = filterField('department','部门')
+  const cohort = filterField('cohort','批次')
+  filters.append(searchField,department,cohort)
+
   const selected = new Set<string>()
   const selectAll = checkBox('全选当前结果')
+  const summary = el('div','work-split work-team-results')
+  const results = el('span','work-meta')
+  results.setAttribute('role','status')
+  const clear = button('清除筛选',() => {
+    search.value = department.value = cohort.value = ''
+    search.focus()
+    filter()
+  },'work-row-action')
   const selection = el('div','work-actions work-member-selection')
   const count = el('span','work-selection-count')
   count.setAttribute('role','status')
-  const list = el('div')
-  let visible = roster
-  let checkBoxes: HTMLInputElement[] = []
-  const selectedMembers = () => visible.filter(({ uid }) => selected.has(uid))
-  const add = operationButton('新增成员',(dialog) => memberForm(dialog,undefined,changed),'新增成员')
-  selection.append(button('批量操作',() => batchMemberActions(selectedMembers(),changed),'work-button work-primary work-small'),count,
-    button('取消选择',() => { chooseAll(false); selectAll.focus() },'work-row-action'))
-  filters.append(search,wheelGroup(department,cohort),add)
+  selection.append(count,button('批量操作',() => batchMemberActions(roster.filter(({ uid }) => selected.has(uid)),changed),'work-button work-primary work-small'),
+    button('取消选择',() => { selectAll.focus(); chooseAll(false) },'work-row-action'))
+  summary.append(results,clear,selection)
+
+  const checkBoxes = roster.map((member) => {
+    const select = checkBox(`选择 ${member.name}（${member.uid}）`)
+    select.value = member.uid
+    select.addEventListener('change',() => {
+      if (select.checked) selected.add(member.uid)
+      else selected.delete(member.uid)
+      updateSelection()
+    })
+    return select
+  })
+  const table = operationTable([selectAll,'UID','姓名','部门','批次','队员状态','角色','账号'],roster.map((member,index) => {
+    const status = el('span','work-tag',!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领')
+    status.dataset.tone = !member.enabled ? 'muted' : member.bound ? 'accent' : 'warning'
+    return [checkBoxes[index],member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),
+      member.department,member.cohort,memberStatus[member.status],roleName[member.role],status,memberOperation(member,changed)]
+  }),'暂无成员档案')
+  if (roster.length) {
+    table.classList.add('work-member-table')
+    table.setAttribute('aria-label','成员档案表')
+  }
+  const rows = table.querySelectorAll<HTMLTableRowElement>('tbody tr')
+  const keys = roster.map(({ name, uid }) => `${name} ${uid}`.toLowerCase())
+  const empty = el('p','work-empty','暂无符合筛选条件的成员')
+  let visible = checkBoxes
 
   function updateSelection() {
-    const members = selectedMembers()
-    const hasSelection = members.length > 0
-    selectAll.checked = visible.length > 0 && members.length === visible.length
+    const hasSelection = selected.size > 0
+    selectAll.checked = hasSelection && selected.size === visible.length
     selectAll.indeterminate = hasSelection && !selectAll.checked
     selection.hidden = !hasSelection
-    count.textContent = `已选 ${members.length} 名`
+    count.textContent = `已选 ${selected.size} 名`
   }
 
   function chooseAll(checked: boolean) {
     selected.clear()
-    for (const input of checkBoxes) {
+    for (const input of visible) {
       input.checked = checked
       if (checked) selected.add(input.value)
     }
@@ -167,40 +214,29 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
 
   function filter() {
     const keyword = search.value.trim().toLowerCase()
-    const selectedDepartment = department.querySelector<HTMLInputElement>('input:checked')?.value
-    const selectedCohort = cohort.querySelector<HTMLInputElement>('input:checked')?.value
-    visible = roster.filter((member) => (!selectedDepartment || selectedDepartment === member.department)
-      && (!selectedCohort || selectedCohort === member.cohort) && (!keyword || `${member.name} ${member.uid}`.toLowerCase().includes(keyword)))
-    const visibleUids = new Set(visible.map(({ uid }) => uid))
-    for (const uid of selected) if (!visibleUids.has(uid)) selected.delete(uid)
-    checkBoxes = []
-    const rows = visible.map((member) => {
-      const select = checkBox(`选择 ${member.name}（${member.uid}）`)
-      select.value = member.uid
-      select.checked = selected.has(member.uid)
-      select.addEventListener('change',() => {
-        if (select.checked) selected.add(member.uid)
-        else selected.delete(member.uid)
-        updateSelection()
-      })
-      checkBoxes.push(select)
-      return [select,member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),member.department,member.cohort,
-        memberStatus[member.status],roleName[member.role],!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领',memberOperation(member,changed)]
+    const selectedDepartment = department.value
+    const selectedCohort = cohort.value
+    visible = checkBoxes.filter((select,index) => {
+      const member = roster[index]
+      const matches = (!selectedDepartment || selectedDepartment === member.department)
+        && (!selectedCohort || selectedCohort === member.cohort) && (!keyword || keys[index].includes(keyword))
+      rows[index].hidden = !matches
+      if (!matches && selected.delete(member.uid)) select.checked = false
+      return matches
     })
-    const table = operationTable([selectAll,'UID','姓名','部门','批次','队员状态','角色','账号'],rows,'暂无符合条件的成员')
-    if (rows.length) {
-      table.classList.add('work-member-table')
-      table.tabIndex = 0
-      table.setAttribute('role','region')
-      table.setAttribute('aria-label','成员档案表')
-    }
-    list.replaceChildren(table)
+    const filtering = Boolean(keyword || selectedDepartment || selectedCohort)
+    results.textContent = filtering ? `找到 ${visible.length} 名成员` : `共 ${roster.length} 名成员`
+    clear.hidden = !filtering
+    empty.hidden = !filtering || visible.length > 0
+    table.hidden = !empty.hidden
     updateSelection()
   }
 
   selectAll.addEventListener('change',() => chooseAll(selectAll.checked))
   search.addEventListener('input',filter)
-  for (const wheel of [department,cohort]) wheel.addEventListener('change',filter)
-  frame.append(filters,selection,list)
+  department.addEventListener('change',filter)
+  cohort.addEventListener('change',filter)
+  section.append(heading,filters,summary,table,empty)
+  frame.append(section)
   filter()
 }

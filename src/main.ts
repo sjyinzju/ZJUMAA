@@ -3,7 +3,8 @@ import './exhibition/style.css'
 import { renderAbout, showAboutSection } from './documents/about'
 import { currentHref, pageHref, pagesFor, readRoute } from './portal/routes'
 import { api, ApiError } from './workbench/api'
-import type { Account } from '../shared/workbench'
+import { roleName, type Account } from '../shared/workbench'
+import { icon } from './workbench/icons'
 
 const exhibition = document.querySelector<HTMLElement>('#exhibition')!
 const hero = document.querySelector<HTMLElement>('#portal-hero')!
@@ -11,6 +12,12 @@ const entranceMenu = document.querySelector<HTMLElement>('#entrance-menu')!
 const navigation = document.querySelector<HTMLElement>('#portal-nav')!
 const sitePage = document.querySelector<HTMLElement>('#site-page')!
 const workspaceNav = document.querySelector<HTMLElement>('#workspace-nav')!
+const workspaceRail = document.querySelector<HTMLElement>('.work-rail')!
+const workspaceBar = document.querySelector<HTMLElement>('.work-bar')!
+const workspaceSkip = document.querySelector<HTMLButtonElement>('.work-skip')!
+const publicBar = document.querySelector<HTMLElement>('.public-bar')!
+const workspaceIdentity = document.querySelector<HTMLElement>('#workspace-identity')!
+const workspaceLocation = document.querySelector<HTMLElement>('#workspace-location')!
 const content = document.querySelector<HTMLElement>('#page-body')!
 const poster = document.querySelector<HTMLTemplateElement>('#arrival-template')!
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -23,6 +30,18 @@ let currentPage: string | undefined
 let paintedHref = ''
 let departing = false
 let returnFocus: HTMLAnchorElement | undefined
+const workspaceIcons = { profile: 'profile', guides: 'calendar', knowledge: 'document', team: 'team' } as const
+let displayedAccount: Account | null = null
+let displayedName = ''
+
+workspaceRail.querySelector('.work-brand')!.prepend(icon('museum'))
+workspaceBar.querySelector('.work-exit')!.append(icon('arrow'))
+workspaceLocation.before(icon('chevron'))
+workspaceSkip.addEventListener('click', () => {
+  const target = content.querySelector('h1') ?? content
+  focusHeading(target)
+  target.scrollIntoView({ block: 'start', behavior: 'instant' })
+})
 
 function renderEntranceMenu() {
   navigation.querySelectorAll('a').forEach((link) => link.remove())
@@ -42,21 +61,56 @@ function renderEntranceMenu() {
 }
 
 function renderWorkspaceNav(id: string) {
+  const workPage = Boolean(id) && id !== 'about' && id !== 'exhibitions'
+  workspaceBar.hidden = !workPage
+  workspaceSkip.hidden = !workPage
+  publicBar.hidden = workPage
+  workspaceRail.hidden = !workPage || !account
+  sitePage.classList.toggle('work-site',workPage)
+  sitePage.classList.toggle('has-workspace-nav',!workspaceRail.hidden)
+  workspaceLocation.textContent = workPage ? readRoute()?.page?.title ?? '' : ''
+
+  if (displayedAccount === account && displayedName === (account?.name ?? '')) {
+    for (const entry of workspaceNav.querySelectorAll('a')) {
+      if (entry.dataset.page === id) entry.setAttribute('aria-current','page')
+      else entry.removeAttribute('aria-current')
+    }
+    return
+  }
+  displayedAccount = account
+  displayedName = account?.name ?? ''
   workspaceNav.replaceChildren()
-  workspaceNav.hidden = !account || !id || id === 'about'
-  sitePage.classList.toggle('has-workspace-nav', !workspaceNav.hidden)
-  if (!account || workspaceNav.hidden) return
-  for (const page of pagesFor(account.role)) {
-    if (page.id === 'about' || page.id === 'login' || page.id === 'register') continue
+  workspaceIdentity.replaceChildren()
+  if (!account) return
+  const pages = pagesFor(account.role)
+  for (const key of Object.keys(workspaceIcons) as (keyof typeof workspaceIcons)[]) {
+    const page = pages.find((item) => item.id === key)
+    if (!page) continue
     const item = document.createElement('a')
     item.href = pageHref(page.id)
-    item.textContent = page.title
+    item.dataset.page = page.id
+    const label = document.createElement('span')
+    label.textContent = page.title
+    item.append(icon(workspaceIcons[key]),label)
     if (page.id === id) item.setAttribute('aria-current', 'page')
     workspaceNav.append(item)
   }
+  const avatar = document.createElement('span')
+  avatar.className = 'work-avatar'
+  avatar.setAttribute('aria-hidden','true')
+  avatar.textContent = Array.from(account.name.trim())[0] ?? '馆'
+  const identity = document.createElement('div')
+  identity.className = 'work-identity-copy'
+  const name = document.createElement('strong')
+  name.textContent = account.name
+  const role = document.createElement('span')
+  role.textContent = roleName[account.role]
+  identity.append(name,role)
   const logout = document.createElement('button')
   logout.type = 'button'
-  logout.textContent = '退出'
+  logout.append(icon('logout'))
+  logout.setAttribute('aria-label','退出登录')
+  logout.title = '退出登录'
   const status = document.createElement('span')
   status.setAttribute('role', 'status')
   status.className = 'workspace-nav-status'
@@ -77,7 +131,7 @@ function renderWorkspaceNav(id: string) {
       }
     }
   })
-  workspaceNav.append(logout, status)
+  workspaceIdentity.append(avatar, identity, logout, status)
 }
 
 function setAccount(next: Account | null) {
@@ -141,6 +195,7 @@ async function showLocation(focus = false, smooth = false) {
   const nextPage = page?.id ?? ''
   const changed = currentPage !== nextPage
   const fromExhibition = currentPage === ''
+  const wasWorkspace = sitePage.classList.contains('work-site')
   currentPage = nextPage
   routeRequest?.abort()
   content.inert = false
@@ -151,6 +206,7 @@ async function showLocation(focus = false, smooth = false) {
     sitePage.hidden = !page
     document.documentElement.classList.toggle('exhibition-open', !page)
     renderWorkspaceNav(nextPage)
+    if (wasWorkspace !== sitePage.classList.contains('work-site')) content.replaceChildren()
   }
 
   if (!page) {

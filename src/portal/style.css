@@ -138,7 +138,7 @@ button, a {
 #portal-hero[inert] #approach, #entrance-menu[inert] #portal-nav * {
   pointer-events: none;
 }
-.site-bar {
+.site-bar:not([hidden]) {
   position: sticky;
   top: 0;
   z-index: 5;
@@ -209,50 +209,5 @@ button, a {
   }
   #portal-nav {
     row-gap: .2rem;
-  }
-}
-
-#workspace-nav:not([hidden]) {
-  display: flex;
-  align-items: center;
-  gap: clamp(.8rem, 2.5vw, 2rem);
-  margin-inline: 1rem;
-  overflow-x: auto;
-  white-space: nowrap;
-  scrollbar-width: thin;
-  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
-}
-#workspace-nav :is(a, button) {
-  display: inline-flex;
-  align-items: center;
-  min-height: 2.75rem;
-  padding: 0 .15rem;
-  border: 0;
-  border-block-end: 2px solid transparent;
-  background: none;
-  color: #655e54;
-  font: inherit;
-  font-size: .9rem;
-  text-decoration: none;
-  cursor: pointer;
-}
-#workspace-nav :is(a, button):focus-visible { outline-offset: -3px; }
-#workspace-nav :is(a, button):hover,
-#workspace-nav [aria-current] {
-  color: var(--museum-accent);
-  border-block-end-color: currentColor;
-}
-.workspace-nav-status { color: var(--museum-accent); }
-.workspace-nav-status:empty { display: none; }
-#workspace-nav button:disabled { opacity: .6; }
-
-@media (max-width: 640px) {
-  .has-workspace-nav { --site-bar-height: 6.35rem; }
-  .has-workspace-nav .site-bar { flex-wrap: wrap; }
-  #workspace-nav:not([hidden]) {
-    order: 1;
-    width: 100%;
-    margin: 0;
-    border-top: 1px solid #ded7cb;
   }
 }
