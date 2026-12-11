@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { registrationChoiceFields, roles, type Account, type Member, type RegistrationChoiceField, type Role } from '../shared/workbench.ts'
 import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
-import { allocateUid, pool, transaction } from './db.ts'
+import { allocateUid, pool, transaction, type Connection } from './db.ts'
 import { duplicate, HttpError, label, password } from './http.ts'
 
 const deriveKey = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>
@@ -37,6 +37,13 @@ interface AccountRow {
   enabled: boolean | null
   member: Member | null
 }
+
+interface LoginRow extends AccountRow {
+  requested_department: string | null
+  requested_cohort: string | null
+}
+
+type StaffIdentity = [name: string, department: string, cohort: string, role: Role]
 
 const accountFields = `u.id, u.member_id, coalesce(m.uid,u.visitor_uid) AS uid,
     coalesce(m.name,u.username,u.display_name) AS display_name, coalesce(m.role,u.registration_role) AS role,
@@ -76,20 +83,59 @@ function sessionCookie(request: FastifyRequest) {
   return pagesOrigin && request.headers.origin === pagesOrigin ? pagesCookie : siteCookie
 }
 
-async function startSession(request: FastifyRequest, reply: FastifyReply, account: AccountRow) {
+async function matchingMember(db: Connection, identity: StaffIdentity, invite?: string) {
+  const { rows: matches } = await db.query<{ id: string; uid: string }>(`
+    SELECT id,uid FROM members
+    WHERE name=$1 AND department=$2 AND cohort=$3 AND role=$4 AND enabled ORDER BY id FOR UPDATE`, identity)
+  let member = matches.length === 1 ? matches[0] : undefined
+  if (matches.length > 1 && invite) {
+    const { rows: [invited] } = await db.query<{ member_id: string }>(`
+      SELECT member_id FROM member_invitations
+      WHERE token_hash=$1 AND expires_at>now() AND member_id=ANY($2::bigint[])`, [tokenHash(invite), matches.map(({ id }) => id)])
+    member = matches.find(({ id }) => id === invited?.member_id)
+  }
+  if (!member) return null
+  const { rows: [owner] } = await db.query<{ id: string }>('SELECT id FROM users WHERE member_id=$1', [member.id])
+  return { ...member, ownerId: owner?.id }
+}
+
+async function bindMember(db: Connection, memberId: string, registration:
+  { accountId: string; hash: string | null } | { identity: StaffIdentity; hash: string }) {
+  if ('accountId' in registration) {
+    const updated = await db.query(`UPDATE users SET member_id=$1,state='active'
+      WHERE id=$2 AND password_hash=$3 AND state='pending' AND member_id IS NULL`, [memberId, registration.accountId, registration.hash])
+    if (!updated.rowCount) throw new HttpError(401, '账号已更新，请重新登录')
+  } else {
+    await db.query(`INSERT INTO users(display_name,requested_department,requested_cohort,registration_role,password_hash,state,member_id)
+      VALUES($1,$2,$3,$4,$5,'active',$6)`, [...registration.identity, registration.hash, memberId])
+  }
+  await db.query('DELETE FROM member_invitations WHERE member_id=$1', [memberId])
+}
+
+async function startSession(request: FastifyRequest, reply: FastifyReply, account: LoginRow) {
   const token = randomBytes(32).toString('base64url')
-  await transaction(async (db) => {
-    if (account.member_id) {
-      const member = await db.query('SELECT id FROM members WHERE id=$1 AND enabled AND role=$2 FOR SHARE', [account.member_id, account.role])
+  const active = await transaction(async (db) => {
+    let memberId = account.member_id
+    if (account.state === 'pending') {
+      const { requested_department: department, requested_cohort: cohort } = account
+      const match = department && cohort ? await matchingMember(db, [account.display_name, department, cohort, account.role]) : null
+      if (!match || (match.ownerId && match.ownerId !== account.id)) throw new HttpError(403, '暂未审核通过', 'pending')
+      if (!match.ownerId) await bindMember(db, match.id, { accountId: account.id, hash: account.password_hash })
+      memberId = match.id
+    } else if (memberId) {
+      const member = await db.query('SELECT id FROM members WHERE id=$1 AND enabled AND role=$2 FOR SHARE', [memberId, account.role])
       if (!member.rowCount) throw new HttpError(403, '账号权限已更新，请重新选择身份登录')
     }
-    const user = await db.query(`SELECT id FROM users WHERE id=$1 AND password_hash=$2 AND state='active'
-      AND member_id IS NOT DISTINCT FROM $3 FOR UPDATE`, [account.id, account.password_hash, account.member_id])
-    if (!user.rowCount) throw new HttpError(401, '账号已更新，请重新登录')
+    const { rows: [user] } = await db.query<AccountRow>(`SELECT ${accountFields} FROM users u LEFT JOIN members m ON m.id=u.member_id
+      WHERE u.id=$1 AND u.password_hash=$2 AND u.state='active' AND u.member_id IS NOT DISTINCT FROM $3 FOR UPDATE OF u`,
+    [account.id, account.password_hash, memberId])
+    if (!user) throw new HttpError(401, '账号已更新，请重新登录')
     await db.query("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,now() + interval '30 days')", [tokenHash(token), account.id])
+    return user
   })
   const { name, options } = sessionCookie(request)
   reply.setCookie(name, token, { ...options, maxAge: lifetime })
+  return active
 }
 
 async function session(request: FastifyRequest, reply: FastifyReply) {
@@ -182,20 +228,15 @@ export function authRoutes(app: FastifyInstance) {
     }
 
     const result = await transaction(async (db) => {
-      const identity = [data.name, data.department, data.cohort, data.role]
-      const invite = data.invite ? (await db.query(`SELECT m.id,m.uid FROM member_invitations i JOIN members m ON m.id=i.member_id
-        WHERE m.name=$1 AND m.department=$2 AND m.cohort=$3 AND m.role=$4 AND m.enabled
-          AND i.token_hash=$5 AND i.expires_at>now() AND NOT EXISTS (SELECT 1 FROM users WHERE member_id=m.id)
-        FOR UPDATE OF m,i`, [...identity, tokenHash(data.invite)])).rows[0] : null
+      const identity: StaffIdentity = [data.name, data.department, data.cohort, data.role]
+      const match = await matchingMember(db, identity, data.invite)
+      if (match?.ownerId) throw new HttpError(409, '此成员档案已绑定账号，请直接登录')
       const { rows: [previous] } = await db.query(`SELECT id,password_hash FROM users WHERE display_name=$1 AND requested_department=$2
         AND requested_cohort=$3 AND registration_role=$4 AND state='pending' ORDER BY id DESC LIMIT 1 FOR UPDATE`, identity)
       const same = previous && await checksPassword(data.password, previous.password_hash)
-      if (invite) {
-        if (same) await db.query("UPDATE users SET member_id=$1,state='active' WHERE id=$2", [invite.id, previous.id])
-        else await db.query(`INSERT INTO users(display_name,requested_department,requested_cohort,registration_role,password_hash,state,member_id)
-          VALUES($1,$2,$3,$4,$5,'active',$6)`, [...identity, hash, invite.id])
-        await db.query('DELETE FROM member_invitations WHERE member_id=$1', [invite.id])
-        return { state: 'active', uid: invite.uid }
+      if (match) {
+        await bindMember(db, match.id, same ? { accountId: previous.id, hash: previous.password_hash } : { identity, hash })
+        return { state: 'active', uid: match.uid }
       }
       if (!same) await db.query(`INSERT INTO users(display_name,requested_department,requested_cohort,registration_role,password_hash)
         VALUES ($1,$2,$3,$4,$5)`, [...identity, hash])
@@ -208,17 +249,17 @@ export function authRoutes(app: FastifyInstance) {
     const data = login.parse(request.body)
     const selector = data.role === 'visitor' ? 'lower(u.username)=lower($1)' : /^1\d{5}$/.test(data.identifier)
       ? 'm.uid=$1' : 'coalesce(m.name,u.display_name)=$1'
-    const { rows } = await pool.query<AccountRow>(`SELECT ${accountFields} FROM users u LEFT JOIN members m ON m.id=u.member_id
+    const { rows } = await pool.query<LoginRow>(`SELECT ${accountFields}, u.requested_department, u.requested_cohort
+      FROM users u LEFT JOIN members m ON m.id=u.member_id
       WHERE ${selector} AND coalesce(m.role,u.registration_role)=$2 AND u.password_hash IS NOT NULL
       ORDER BY (u.state='active') DESC, u.id DESC LIMIT 2`, [data.identifier, data.role])
     const [row, other] = rows
     if (!row) throw new HttpError(404, '账号尚未注册，请先注册', 'unregistered')
     if (row.state === 'active' && other?.state === 'active') throw new HttpError(400, '有同名账号，请使用六位 UID 登录')
     if (!await checksPassword(data.password, row.password_hash)) throw new HttpError(401, '账号或密码有误')
-    if (row.state === 'pending') throw new HttpError(403, '暂未审核通过', 'pending')
     if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
-    await startSession(request, reply, row)
-    return { account: publicAccount(accountView(row)) }
+    const active = await startSession(request, reply, row)
+    return { account: publicAccount(accountView(active)) }
   })
 
   app.post('/logout', async (request, reply) => {

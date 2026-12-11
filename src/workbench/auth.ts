@@ -65,7 +65,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
       }
       const result = await api<{ state: 'active' | 'pending'; uid?: string }>('register',{ method:'POST',data:{ role,password,...details },signal:ctx.signal })
       if (result.state === 'pending') return ctx.go(pageHref('pending',{ role }),true)
-      panel.replaceChildren(el('h2','',role === 'visitor' ? '注册成功' : '审核通过'),
+      panel.replaceChildren(el('h2','','注册成功'),
         el('p','work-uid',`UID ${result.uid}`), link('前往登录',pageHref('login',{ role }),'work-button work-primary'))
       panel.classList.remove('work-in')
       requestAnimationFrame(() => panel.classList.add('work-in'))
