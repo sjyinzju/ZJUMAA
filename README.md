@@ -2,7 +2,7 @@
 
 向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
-工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
+工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和团队知识库，并维护自己的文档。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://104-218-100-99.sslip.io/register) · [登录](https://104-218-100-99.sslip.io/login)
 
 ## 本地运行
 
@@ -31,7 +31,7 @@ DEV_ORIGIN=http://localhost:5173
 - 团队注册从 PostgreSQL 的公开选项表读取滚轮选项。运行 `npm run data -- registration-options <JSON 路径>` 可按字段添加选项，例如 `{"department":["示例部门"],"cohort":["2030春季入队"]}`。
 - 姓名、部门、批次和身份唯一匹配到在队且尚未绑定的成员档案时，注册成功后可直接登录。未完全匹配的申请由管理员审核，已有的完整匹配申请在使用原密码登录时自动激活。档案重名且其他字段也相同时，可从团队管理或用 `npm run data -- invite <六位UID>` 签发个人邀请链接，私下交给本人确认对应档案。
 - 团队管理可逐人编辑档案，也可勾选成员批量调整部门或批次、转正、晋升管理员和移出志愿者。移出后账号停用，历史活动和文档仍关联原档案。注册申请可通过、拒绝或删除。
-- 文件夹、正文、修订号和附件元数据存于 PostgreSQL。Quill 在打开云文档时加载。附件存于私有目录，下载由 API 校验会话。
+- 文件夹、正文、修订号和附件元数据存于 PostgreSQL。个人文件夹、文档及附件仅供所有者访问，团队知识库由在队成员阅读、管理员编辑。下载由 API 校验会话与文件归属。
 
 ## 项目结构
 
@@ -46,10 +46,8 @@ DEV_ORIGIN=http://localhost:5173
 
 ## 发布与备份
 
-GitHub Actions 从 `main` 构建 `/ZJUMAA/` 下的静态前端，为每个栏目生成可直接访问和刷新的入口。旧的 `#/` 链接会切换到新地址。Pages 通过 `VITE_API_URL` 将表单、会话和文件请求直接提交给 VPS 的 HTTPS API，地址栏保持在 Pages。
+GitHub Actions 从 `main` 构建 `/ZJUMAA/` 下的公开展馆、馆情和展览信息。登录、注册及工作台在 VPS 同源运行。Pages 的工作台入口和旧书签跳转到 VPS。更换 VPS 域名时，更新 GitHub 仓库变量 `ZJUMAA_WORKBENCH_URL` 和服务器的 `ZJUMAA_HOST`。
 
-VPS 通过 `ZJUMAA_PAGES_URL` 指定允许的 Pages 来源。Pages 会话使用分区 HttpOnly Cookie，独立工作台沿用同源会话。浏览器阻止分区会话时，登录页提供独立工作台入口。
+VPS 通过 `ssh myvps` 使用密钥管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。Caddy 接收公网 HTTP 和 HTTPS，Fastify 与 PostgreSQL 位于容器内网。会话使用同源 HttpOnly Cookie，写请求校验来源。数据库密码与会话密钥保存在服务端私有 `.env` 中，名单原件保存在本机。
 
-VPS 通过 `ssh myvps` 管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。部署环境变量参照 `.env.example`，数据库密码与会话密钥保存在服务端私有 `.env` 中。经授权的成员档案、注册账号、登录会话和公开选项分别写入容器内网的 PostgreSQL。名单原件保存在本机。
-
-`deploy/backup.sh` 每天北京时间 03:20 运行，短暂停止 API，将 PostgreSQL 自定义格式导出和附件归档为 `backups/latest.tar.gz`。恢复时将 `database.dump` 交给 `pg_restore` 恢复到空数据库，再恢复 `uploads.tar` 中的私有附件并启动 API。
+`deploy/backup.sh` 每天北京时间 03:20 运行，短暂停止 API，将 PostgreSQL 数据和附件归档为 `backups/latest.tar.gz`。恢复时将 `database.dump` 交给 `pg_restore` 恢复到空数据库，再恢复同一归档的 `uploads.tar` 并启动 API。恢复后重新登录。
