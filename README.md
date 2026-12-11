@@ -28,7 +28,7 @@ DEV_ORIGIN=http://localhost:5173
 
 - 名单支持 `.xlsx`。按姓名、部门和批次匹配，保存正式／实习状态及管理员标记。原 UID 例如 1 对应 `100001`。重复导入保留已有档案，冲突记录可在团队管理中处理。
 - 本机运行 `npm run data -- import "名单文件绝对路径"`。已获授权的部署也可通过管理页面导入。
-- 团队注册的选项来自 PostgreSQL 的选项表和成员档案。运行 `npm run data -- registration-options <JSON 路径>` 可按字段添加选项，例如 `{"department":["示例部门"],"cohort":["2030春季入队"]}`。
+- 团队注册从 PostgreSQL 的公开选项表读取滚轮选项。运行 `npm run data -- registration-options <JSON 路径>` 可按字段添加选项，例如 `{"department":["示例部门"],"cohort":["2030春季入队"]}`。
 - 为尚未绑定的管理员运行 `npm run data -- invite <六位UID>` 生成个人认领链接。邀请凭证留在链接的浏览器片段中，链接通过私下渠道交给本人使用。其他成员可通过团队管理签发邀请，也可由管理员审核原注册记录。
 - 文件夹、正文、修订号和附件元数据存于 PostgreSQL。Quill 在打开云文档时加载。附件存于私有目录，下载由 API 校验会话。
 
@@ -49,6 +49,6 @@ GitHub Actions 从 `main` 构建 `/ZJUMAA/` 下的静态前端，为每个栏目
 
 VPS 通过 `ZJUMAA_PAGES_URL` 指定允许的 Pages 来源。Pages 会话使用分区 HttpOnly Cookie，独立工作台沿用同源会话。浏览器阻止分区会话时，登录页提供独立工作台入口。
 
-VPS 通过 `ssh myvps` 管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。部署环境变量参照 `.env.example`，数据库密码与会话密钥保存在服务端私有 `.env` 中。PostgreSQL 只开放于容器内网。真实名单已在本机导入，VPS 的名单导入在取得馆方授权并确认跨境要求后启用。
+VPS 通过 `ssh myvps` 管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。部署环境变量参照 `.env.example`，数据库密码与会话密钥保存在服务端私有 `.env` 中。经授权的成员档案、注册账号、登录会话和公开选项分别写入容器内网的 PostgreSQL。名单原件保存在本机。
 
 `deploy/backup.sh` 每天北京时间 03:20 运行，短暂停止 API，将 PostgreSQL 自定义格式导出和附件归档为 `backups/latest.tar.gz`。恢复时将 `database.dump` 交给 `pg_restore` 恢复到空数据库，再恢复 `uploads.tar` 中的私有附件并启动 API。
