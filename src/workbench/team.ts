@@ -1,13 +1,14 @@
-import { activityNames, activityTypes, attendances, registrationStatuses, type Activity, type ImportSummary, type Member, type PendingAccount, type Registration, type Role, type RosterIssue } from '../../shared/workbench'
+import { activityNames, activityTypes, attendances, registrationStatuses, type Activity, type ImportSummary, type Member, type RegistrationApplication, type Registration, type RosterIssue } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
-import { activityRecords } from './profile'
-import { attendanceName, button, displayDate, el, field, fromLocalDate, link, localDate, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
-import { wheelField, wheelGroup, wheelOptions } from './wheel'
+import { memberDetails, memberList } from './team-members'
+import { attendanceName, button, confirmAction, displayDate, el, field, fromLocalDate, link, localDate, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
+import { wheelField, wheelGroup } from './wheel'
 
 interface Team {
   members: Member[]
-  pending: PendingAccount[]
+  pending: RegistrationApplication[]
+  rejected: RegistrationApplication[]
   issues: RosterIssue[]
   summary: { type: Activity['type']; activities: number; registered: number; attended: number }[]
   allowImport: boolean
@@ -26,77 +27,14 @@ function frameAt(selected: string) {
   return frame
 }
 
-function editMember(member: Member | undefined, changed: () => void) {
-  modal(member ? `编辑 ${member.uid}` : '新增成员', (dialog) => {
-    const valueOr = (key: 'name'|'department'|'cohort') => member?.[key] ?? ''
-    return workForm([
-      field({ name:'name',label:'真实姓名',value:valueOr('name'),max:80 }),
-      field({ name:'department',label:'所属部门',value:valueOr('department'),max:80 }),
-      field({ name:'cohort',label:'入队批次',value:valueOr('cohort'),max:80 }),
-      wheelGroup(
-        wheelField('status','志愿者状态',Object.entries(memberStatus),member?.status ?? 'intern'),
-        wheelField('role','系统身份',[['volunteer','志愿者'],['admin','管理员']],member?.role ?? 'volunteer'),
-        ...(member ? [wheelField('enabled','在队状态',[['true','在队'],['false','停用账号']],String(member.enabled))] : []),
-      ),
-    ],'保存档案',async (data) => {
-      await api(member ? `team/members/${member.uid}` : 'team/members', { method:member ? 'PUT' : 'POST', data:{
-        name:value(data,'name'),department:value(data,'department'),cohort:value(data,'cohort'),status:value(data,'status'),role:value(data,'role'),
-        enabled:member ? value(data,'enabled') === 'true' : true,
-      } })
-      dialog.close()
-      changed()
-    })
-  })
-}
-
-function invitation(member: Member) {
-  modal(`邀请 ${member.name} 认领`, (dialog) => workForm([], '生成私有链接', async (_data,output,form) => {
-    const { token, role } = await api<{ token: string; role: Role }>(`team/members/${member.uid}/invitation`,{ method:'POST' })
-    const code = el('input','work-invite')
-    code.value = new URL(pageHref('register',{ role },token),location.origin).href
-    code.readOnly = true
-    code.setAttribute('aria-label','认领链接')
-    const copy = button('复制链接',async () => {
-      try {
-        await navigator.clipboard.writeText(code.value)
-        copy.textContent = '已复制'
-      } catch {
-        code.focus()
-        code.select()
-        message(output,'已选中链接')
-      }
-    },'work-button work-primary')
-    form.replaceChildren(el('p','','私下发给成员本人，三天内使用。'),code,copy,output)
-    code.focus()
-    code.select()
-    dialog.addEventListener('close',() => { code.value = '' }, { once:true })
-  }))
-}
-
-async function memberDetails(uid: string, ctx: WorkbenchContext) {
-  const { member, history } = await api<{ member: Member; history: Activity[] }>(`team/members/${encodeURIComponent(uid)}`,{ signal:ctx.signal })
-  const frame = frameAt('')
-  const head = el('div','work-split')
-  const controls = el('div','work-actions')
-  controls.append(link('返回成员档案',pageHref('team'),'work-button'),button('编辑档案',() => editMember(member,() => ctx.go(currentHref(),true))))
-  if (member.enabled && !member.bound) controls.append(button('生成认领链接',() => invitation(member),'work-button work-primary'))
-  head.append(el('h2','',member.name),controls)
-  const card = el('section','work-card')
-  card.append(head,el('p','work-meta',`${member.uid} · ${member.department} · ${member.cohort} · ${memberStatus[member.status]} · ${roleName[member.role]}`))
-  const section = el('section','work-section')
-  section.append(el('h2','','考核、导览与坐班记录'),activityRecords(history))
-  frame.append(card,section)
-  return frame
-}
-
-function approve(item: PendingAccount, members: Member[], changed: () => void) {
+function approve(item: RegistrationApplication, members: Member[], changed: () => void) {
   const open = members.filter((member) => member.enabled && !member.bound && (item.role !== 'admin' || member.role === 'admin'))
   const matches = open.filter((member) => item.name === member.name && item.department === member.department && item.cohort === member.cohort)
   modal(`审核 ${item.name}`, (dialog) => {
     if (!open.length) return el('p','work-empty','请先补录可绑定的成员档案')
     const records = open.map((m) => [m.uid,`${m.uid}　${m.name} · ${m.department} · ${m.cohort}`] as const)
     const member = wheelField('uid','确认本人档案',records,matches.length === 1 ? matches[0].uid : undefined)
-    return workForm([member], '审核通过', async (data) => {
+    return workForm([member], '确认通过', async (data) => {
       await api(`team/pending/${item.id}/approve`,{ method:'POST',data:{ uid:value(data,'uid') } })
       dialog.close()
       changed()
@@ -104,13 +42,32 @@ function approve(item: PendingAccount, members: Member[], changed: () => void) {
   })
 }
 
+function applicationActions(item: RegistrationApplication, members: Member[], changed: () => void) {
+  const actions = el('div','work-member-row-actions')
+  const request = `team/pending/${item.id}`
+  if (item.state === 'pending') {
+    actions.append(button('通过',() => approve(item,members,changed),'work-row-action'),
+      button('拒绝',() => confirmAction(`拒绝 ${item.name} 的申请`,'确认拒绝',async () => {
+        await api(`${request}/reject`,{ method:'POST' })
+        changed()
+      }),'work-row-action'))
+  }
+  actions.append(button('删除',() => confirmAction(`删除 ${item.name} 的申请`,'确认删除',async () => {
+    await api(request,{ method:'DELETE' })
+    changed()
+  }),'work-row-action work-destructive'))
+  return actions
+}
+
 function review(frame: HTMLElement, data: Team, ctx: WorkbenchContext, changed: () => void) {
   const pending = el('section','work-section')
   const issues = el('section','work-section')
   function renderRecords(team: Team) {
-    pending.replaceChildren(el('h2','','待审核账号'), rowsTable(['姓名','部门','批次','申请身份','操作'],team.pending.map((item) => [
-      item.name,item.department,item.cohort,roleName[item.role],button('审核',() => approve(item,team.members,changed),'work-button work-small'),
-    ])))
+    pending.replaceChildren(el('h2','','注册申请'), rowsTable(['操作','姓名','部门','批次','申请身份','申请时间','状态'],
+      [...team.pending,...team.rejected].map((item) => [
+        applicationActions(item,team.members,changed),item.name,item.department,item.cohort,roleName[item.role],displayDate(item.createdAt),
+        item.state === 'pending' ? '待审核' : '已拒绝',
+      ])))
     issues.hidden = !team.issues.length
     issues.replaceChildren(el('h2','','待核对的名单记录'), rowsTable(['来源','原值','原因','操作'],team.issues.map((issue) => [
       `${issue.source.sheet} · 第 ${issue.source.row} 行`,Object.entries(issue.source.values).filter(([,text])=>text).map(([key,text])=>`${key} ${text}`).join(' · '),issue.reason,
@@ -132,35 +89,6 @@ function review(frame: HTMLElement, data: Team, ctx: WorkbenchContext, changed: 
     frame.append(roster)
   }
   frame.append(issues)
-}
-
-function members(frame: HTMLElement, data: Team, changed: () => void) {
-  const controls = el('div','work-toolbar')
-  const search = el('input')
-  search.type = 'search'
-  search.placeholder = '搜索姓名或 UID'
-  search.setAttribute('aria-label','搜索姓名或 UID')
-  const filterWheel = (key: 'department'|'cohort', label: string) => wheelField(key,label,
-    [['',`全部${label}`],...wheelOptions(new Set(data.members.map((member) => member[key])))], '')
-  const department = filterWheel('department','部门')
-  const cohort = filterWheel('cohort','批次')
-  controls.append(search,wheelGroup(department,cohort),button('新增成员',() => editMember(undefined,changed),'work-button work-primary'))
-  const list = el('div')
-  function filter() {
-    const keyword = search.value.trim().toLowerCase()
-    const selectedDepartment = department.querySelector<HTMLInputElement>('input:checked')?.value
-    const selectedCohort = cohort.querySelector<HTMLInputElement>('input:checked')?.value
-    const rows = data.members.filter((m) => (!selectedDepartment || selectedDepartment === m.department) && (!selectedCohort || selectedCohort === m.cohort)
-      && (!keyword || `${m.name} ${m.uid}`.toLowerCase().includes(keyword)))
-    list.replaceChildren(rowsTable(['UID','姓名','部门','批次','队员状态','角色','账号'],rows.map((m) => [m.uid,
-      link(m.name,pageHref('team',{ member:m.uid }),'work-text-link'),m.department,m.cohort,memberStatus[m.status],roleName[m.role],
-      !m.enabled ? '已停用' : m.bound ? '已绑定' : '待认领',
-    ]), '暂无符合条件的成员'))
-  }
-  search.addEventListener('input',filter)
-  for (const wheel of [department,cohort]) wheel.addEventListener('change',filter)
-  frame.append(controls,list)
-  filter()
 }
 
 function editActivity(activity: Activity | undefined, changed: () => void) {
@@ -226,7 +154,7 @@ export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
   const changed = () => ctx.go(currentHref(),true)
   const member = params.get('member')
   const view = params.get('view')
-  if (member) return memberDetails(member,ctx)
+  if (member) return memberDetails(frameAt(''),member,ctx)
   if (view === 'activities') return teamActivities(ctx,params.get('activity') ?? undefined,changed)
   const data = await api<Team>('team',{signal:ctx.signal})
   const frame = frameAt(view === 'review' ? 'review' : '')
@@ -240,7 +168,7 @@ export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
       stats.append(metric)
     }
     frame.append(stats)
-    members(frame,data,changed)
+    memberList(frame,data.members,changed)
   }
   return frame
 }

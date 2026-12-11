@@ -253,10 +253,11 @@ export function authRoutes(app: FastifyInstance) {
       FROM users u LEFT JOIN members m ON m.id=u.member_id
       WHERE u.password_hash IS NOT NULL AND (m.uid=$1 OR u.visitor_uid=$1 OR lower(u.username)=lower($1)
         OR (u.registration_role IN ('volunteer','admin') AND coalesce(m.name,u.display_name)=$1))
-      ORDER BY matched_uid DESC, (u.state='active') DESC, u.id DESC LIMIT 2`, [data.identifier])
+      ORDER BY matched_uid DESC, (u.state='active' AND m.enabled IS DISTINCT FROM false) DESC,
+        (u.state='pending') DESC, u.id DESC LIMIT 2`, [data.identifier])
     let [row, other] = rows
     if (!row) throw new HttpError(404, '账号尚未注册，请先注册', 'unregistered')
-    if (!row.matched_uid && row.state === 'active' && other?.state === 'active') {
+    if (!row.matched_uid && row.state === 'active' && row.enabled !== false && other?.state === 'active' && other.enabled !== false) {
       throw new HttpError(400, '有同名账号，请使用六位 UID 登录')
     }
     if (!await checksPassword(data.password, row.password_hash)) {
@@ -266,6 +267,7 @@ export function authRoutes(app: FastifyInstance) {
       row = other
     }
     if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
+    if (row.state === 'rejected') throw new HttpError(403, '注册申请未通过，可以重新注册')
     const active = await startSession(request, reply, row)
     return { account: publicAccount(accountView(active)) }
   })

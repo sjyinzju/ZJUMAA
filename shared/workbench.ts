@@ -27,6 +27,17 @@ export interface Member {
   bound?: boolean
 }
 
+export const memberActions = ['formalize', 'promote', 'remove'] as const
+export type MemberAction = typeof memberActions[number]
+
+export function canApplyMemberAction(member: Pick<Member, 'status' | 'role' | 'enabled'>, action: MemberAction) {
+  switch (action) {
+    case 'formalize': return member.status === 'intern'
+    case 'promote': return member.role === 'volunteer' && member.enabled
+    case 'remove': return member.role === 'volunteer'
+  }
+}
+
 export interface Account {
   uid: string
   name: string
@@ -93,12 +104,14 @@ export interface FolderContents {
   attachments: { id: string; name: string; bytes: number }[]
 }
 
-export interface PendingAccount {
+export interface RegistrationApplication {
   id: string
   name: string
   department: string
   cohort: string
   role: 'volunteer' | 'admin'
+  state: 'pending' | 'rejected'
+  createdAt: string
 }
 
 export interface RosterIssue {

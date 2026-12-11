@@ -95,14 +95,15 @@ export function workForm(fields: HTMLElement[], label: string, run: (values: For
 
 export const value = (form: FormData, key: string) => String(form.get(key) ?? '')
 
-export function rowsTable(headers: string[], rows: (Node|string)[][], empty = '暂无记录') {
+export function rowsTable(headers: (Node|string)[], rows: (Node|string)[][], empty = '暂无记录') {
   if (!rows.length) return el('p','work-empty',empty)
   const wrap = el('div','work-table-wrap')
   const table = el('table','work-table')
   const header = table.createTHead().insertRow()
-  for (const name of headers) {
-    const cell = el('th','',name)
+  for (const title of headers) {
+    const cell = el('th')
     cell.scope = 'col'
+    cell.append(title)
     header.append(cell)
   }
   const tbody = table.createTBody()
@@ -114,13 +115,15 @@ export function rowsTable(headers: string[], rows: (Node|string)[][], empty = '�
   return wrap
 }
 
-export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLElement) {
+export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLElement, confirming = false) {
   const dialog = el('dialog','work-dialog')
   const heading = el('h2','',title)
   heading.id = 'work-dialog-title'
   dialog.setAttribute('aria-labelledby',heading.id)
   const header = el('header','work-split')
-  header.append(heading, button('关闭', () => dialog.close(),'work-button work-quiet'))
+  const close = button(confirming ? '取消' : '关闭', () => dialog.close(),'work-button work-quiet')
+  close.autofocus = confirming
+  header.append(heading, close)
   dialog.append(header,build(dialog))
   dialog.addEventListener('close', () => dialog.remove(), { once: true })
   document.body.append(dialog)
@@ -128,6 +131,6 @@ export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLE
   return dialog
 }
 
-export function confirmAction(title: string, label: string, run: () => Promise<void>) {
-  modal(title, (dialog) => workForm([],label,async () => { await run(); dialog.close() }))
+export function confirmAction(title: string, label: string, run: () => Promise<void>, detail?: string) {
+  modal(title, (dialog) => workForm(detail ? [el('p','work-prose',detail)] : [],label,async () => { await run(); dialog.close() }), true)
 }
