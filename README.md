@@ -1,36 +1,51 @@
 # ZJUMAA · 浙江大学艺术与考古博物馆
 
-面向游客、志愿者和志愿队管理者的艺博馆综合网站。从首屏向下滚动或点击「走进历史」，即可近看正门，并在第一次驻足时看到馆情文档和各角色的栏目入口。继续滚动或点击「进入博物馆」，沿门厅和长廊鉴赏十件青铜器、碑刻与书画，拖动旋转器物，或放大纵览立轴。路线末尾设有馆中问答。
+向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
-「关于博物馆」介绍馆史、建筑、馆藏和参观方式。展览信息、登录、注册、志愿者和团队服务已预留页面，业务内容将在后续阶段接入。
+工作台支持游客注册和账号管理。志愿者可以报名考核、导览及坐班，查阅个人记录和全队云文档，并维护自己的文件。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[工作台](https://104-218-100-99.sslip.io/#/login)
 
 ## 本地运行
+
+使用 Node.js 24 或更新版本和 PostgreSQL 17。从仓库根目录运行。
 
 ```sh
 npm ci
 npm run dev
-npm run build
 ```
 
-开发服务首页支持通过 `?role=visitor`、`?role=volunteer` 或 `?role=admin` 预览相应菜单。静态站默认以匿名身份访问，正式登录后将由服务端会话提供角色。文档和栏目使用 `#/` 路由，可直接访问或刷新，例如 `#/about/architecture`。
+运行完整工作台时，先在 `.env.local` 配置下列环境变量，再开一个终端运行 `npm run serve`。API 启动时应用迁移，Vite 将 `/api` 转发到本机的 8080 端口。
+
+```dotenv
+DATABASE_URL=postgresql://zjumaa:填写本机密码@127.0.0.1:55432/zjumaa
+SESSION_SECRET=填写至少32位的随机密钥
+PUBLIC_URL=http://localhost:5173
+DEV_ORIGIN=http://localhost:5173
+```
+
+`npm run build` 执行前后端类型检查并构建站点。`npm run preview` 用于预览静态产物。馆情页面可通过 `#/about/architecture` 直达章节。
+
+## 名单、账号与文档
+
+- 名单支持 `.xlsx`。按姓名、部门和批次匹配，保存正式／实习状态及管理员标记。原 UID 例如 1 对应 `100001`。重复导入保留已有档案，冲突记录可在团队管理中处理。
+- 本机运行 `npm run data -- import "名单文件绝对路径"`。已获授权的部署也可通过管理页面导入。
+- 为尚未绑定的管理员运行 `npm run data -- invite <六位UID>` 生成个人认领链接。链接通过私下渠道交给本人使用。其他成员可通过团队管理签发邀请，也可由管理员审核原注册记录。
+- 文件夹、正文、修订号和附件元数据存于 PostgreSQL。Quill 在打开云文档时加载。附件存于私有目录，下载由 API 校验会话。
 
 ## 项目结构
 
 | 路径 | 用途 |
 | --- | --- |
-| `src/main.ts`、`src/portal/` | 页面路由、角色菜单与网站样式 |
-| `src/documents/` | 通用文档布局、目录及馆情正文 |
-| `src/exhibition/` | Three.js 三维参观、展签粒子、首页消散和馆中问答 |
-| `public/` | 模型、画心、馆情照片等网站素材 |
-| `database/migrations/` | 服务器侧 PostgreSQL 迁移 |
-| `tools/` | 模型、贴图和字体的制作脚本 |
+| `src/portal/`、`src/main.ts` | 门户菜单、会话与站内路由 |
+| `src/exhibition/`、`src/documents/` | 三维路线、粒子效果、馆中问答和文档布局 |
+| `src/workbench/`、`shared/` | 账号、个人中心、活动、团队、云文档及接口类型 |
+| `server/`、`database/migrations/` | Fastify API、权限校验、数据服务和 PostgreSQL 迁移 |
+| `public/`、`tools/` | 网站资产和制作脚本 |
+| `compose.yml`、`deploy/` | VPS 服务、HTTPS 和备份 |
 
-网站使用 Vite、TypeScript 和 Three.js，建筑及器物由 Blender 制作。静态构建产物为 `dist/`，GitHub Pages 使用仓库子路径。[在线展览](https://sjyinzju.github.io/ZJUMAA/)
+## 发布与备份
 
-## 数据库
+公开展馆由 GitHub Actions 从 `main` 构建到 Pages，使用相对资源路径。Pages 通过 `VITE_WORKBENCH_URL` 把认证入口链接到 VPS。网站和 API 在 VPS 使用同一个 HTTPS 域名。
 
-初始迁移创建 `users` 和 `documents` 两张空表。用户表保存邮箱、显示名与角色，文档表保存标题、正文、唯一地址名称及作者关系。待服务器上的空数据库配置好后，从仓库根目录运行以下命令（PowerShell）。连接信息保存在服务器环境中，后续由业务服务读写并更新文档修改时间。
+VPS 通过 `ssh myvps` 管理。项目位于 `/srv/zjumaa`，`docker compose up -d --build` 更新服务。部署环境变量参照 `.env.example`，数据库密码与会话密钥保存在服务端私有 `.env` 中。PostgreSQL 只开放于容器内网。真实名单已在本机导入，VPS 的名单导入在取得馆方授权并确认跨境要求后启用。
 
-```powershell
-psql --dbname "$env:DATABASE_URL" --set=ON_ERROR_STOP=1 --file=database/migrations/001_initial.sql
-```
+`deploy/backup.sh` 每天北京时间 03:20 运行，短暂停止 API，将 PostgreSQL 自定义格式导出和附件归档为 `backups/latest.tar.gz`。恢复时将 `database.dump` 交给 `pg_restore` 恢复到空数据库，再恢复 `uploads.tar` 中的私有附件并启动 API。
