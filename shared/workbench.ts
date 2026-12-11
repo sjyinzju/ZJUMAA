@@ -1,5 +1,13 @@
 export const roles = ['visitor', 'volunteer', 'admin'] as const
 export type Role = typeof roles[number]
+
+export const registrationChoiceFields = [
+  { name: 'department', label: '所属部门' },
+  { name: 'cohort', label: '入队批次' },
+] as const
+export type RegistrationChoiceField = typeof registrationChoiceFields[number]['name']
+export type RegistrationOptions = Record<RegistrationChoiceField, string[]>
+
 export const activityTypes = ['assessment', 'guide', 'duty'] as const
 export type ActivityType = typeof activityTypes[number]
 export const activityNames = { assessment: '考核', guide: '导览', duty: '坐班' }

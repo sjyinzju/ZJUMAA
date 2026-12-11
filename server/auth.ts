@@ -2,7 +2,7 @@ import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { roles, type Account, type Member, type Role } from '../shared/workbench.ts'
+import { registrationChoiceFields, roles, type Account, type Member, type RegistrationChoiceField, type Role } from '../shared/workbench.ts'
 import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction } from './db.ts'
 import { duplicate, HttpError, label, password } from './http.ts'
@@ -148,9 +148,24 @@ const registration = z.discriminatedUnion('role', [
   z.object({ role: z.literal('admin'), ...staffFields }),
 ])
 const login = z.object({ role: z.enum(roles), identifier: label(80), password })
+const optionOrder = new Intl.Collator('zh-CN', { numeric: true }).compare
 
 export function authRoutes(app: FastifyInstance) {
   app.get('/session', async (request, reply) => ({ account: publicAccount(await session(request, reply)) }))
+
+  app.get('/registration-options', async () => {
+    const fields = registrationChoiceFields.map(({ name }) => name)
+    const { rows } = await pool.query<{ field: RegistrationChoiceField; value: string }>(`
+      SELECT field,value FROM (
+        SELECT field,value FROM registration_options
+        UNION SELECT 'department',department FROM members
+        UNION SELECT 'cohort',cohort FROM members
+      ) choices WHERE field=ANY($1::text[])`, [fields])
+    const choices: Record<string, string[]> = Object.fromEntries(fields.map((field) => [field, []]))
+    for (const { field, value } of rows) choices[field].push(value)
+    for (const options of Object.values(choices)) options.sort(optionOrder)
+    return choices
+  })
 
   app.post('/register', rate, async (request, reply) => {
     const data = registration.parse(request.body)

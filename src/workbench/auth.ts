@@ -1,7 +1,10 @@
-import { roles, type Account, type Role } from '../../shared/workbench'
+import { registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
 import { api, apiBase, ApiError, crossOriginApi, type WorkbenchContext } from './api'
 import { el, field, link, message, page, roleName, value, workForm } from './ui'
+import { wheelField } from './wheel'
+
+let registrationOptions: RegistrationOptions | undefined
 
 function authorizedDestination(account: Account, params: URLSearchParams) {
   const next = params.get('next')
@@ -12,7 +15,7 @@ function authorizedDestination(account: Account, params: URLSearchParams) {
   return route && destinations.includes(route.id) ? route.href : pageHref('profile')
 }
 
-export function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext, invite?: string) {
+export async function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext, invite?: string) {
   const proposed = params.get('role') as Role | null
   const role = proposed && roles.includes(proposed) ? proposed : invite ? 'volunteer' : 'visitor'
   if (mode === 'pending') {
@@ -25,6 +28,7 @@ export function authentication(mode: 'login' | 'register' | 'pending', params: U
   const title = registering ? '注册' : '登录'
   const frame = page(title)
   frame.classList.add('work-auth')
+  if (registering) frame.classList.add('work-register')
   const grid = el('div','work-auth-grid')
   const panel = el('div','work-auth-panel')
   const choices = el('nav','work-tabs')
@@ -36,17 +40,28 @@ export function authentication(mode: 'login' | 'register' | 'pending', params: U
     if (choice === role) item.setAttribute('aria-current','page')
     choices.append(item)
   }
-  const fields = registering && role !== 'visitor' ? [
-    field({ name:'name',label:'真实姓名',autocomplete:'name',max:80 }),
-    field({ name:'department',label:'所属部门',max:80 }),
-    field({ name:'cohort',label:'入队批次',max:80 }),
-  ] : [field({ name:'identifier',label: role === 'visitor' ? '用户名' : '姓名或六位 UID', autocomplete:'username',max:80 })]
+  const fields = []
+  if (registering && role !== 'visitor') {
+    const options = registrationOptions ?? await api<RegistrationOptions>('registration-options', { signal: ctx.signal })
+    fields.push(field({ name:'name',label:'真实姓名',autocomplete:'name',max:80 }))
+    if (registrationChoiceFields.every(({ name }) => options[name].length)) {
+      registrationOptions = options
+      const wheels = el('div', 'work-register-wheels')
+      wheels.append(...registrationChoiceFields.map(({ name, label }) => wheelField(name,label,options[name])))
+      fields.push(wheels)
+    } else {
+      throw new ApiError(503, undefined, '团队注册选项暂未配置')
+    }
+  } else {
+    fields.push(field({ name:'identifier',label: role === 'visitor' ? '用户名' : '姓名或六位 UID', autocomplete:'username',max:80 }))
+  }
   fields.push(field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 }))
   const form = workForm(fields,title,async (values,output) => {
     const password = value(values,'password')
     if (registering) {
       const details = role === 'visitor' ? { username:value(values,'identifier') } : {
-        name:value(values,'name'), department:value(values,'department'), cohort:value(values,'cohort'), invite,
+        name:value(values,'name'), invite,
+        ...Object.fromEntries(registrationChoiceFields.map(({ name }) => [name,value(values,name)])),
       }
       const result = await api<{ state: 'active' | 'pending'; uid?: string }>('register',{ method:'POST',data:{ role,password,...details },signal:ctx.signal })
       if (result.state === 'pending') return ctx.go(pageHref('pending',{ role }),true)
