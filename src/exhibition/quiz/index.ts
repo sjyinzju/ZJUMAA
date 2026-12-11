@@ -1,4 +1,5 @@
 import './quiz.css'
+import { dismissOnOutsideClick } from '../../dialog'
 import { choiceQuestions, emojiQuestions } from './quiz-questions'
 
 type Question = (typeof choiceQuestions)[number] | (typeof emojiQuestions)[number]
@@ -16,6 +17,7 @@ function shuffled<T>(items: readonly T[]) {
 
 export function connectQuiz(entry: HTMLButtonElement) {
   const dialog = document.querySelector<HTMLDialogElement>('#museum-quiz')!
+  dismissOnOutsideClick(dialog)
   const progress = dialog.querySelector<HTMLParagraphElement>('#quiz-progress')!
   const prompt = dialog.querySelector<HTMLHeadingElement>('#quiz-prompt')!
   const options = dialog.querySelector<HTMLDivElement>('#quiz-options')!

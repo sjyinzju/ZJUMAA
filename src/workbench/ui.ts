@@ -1,4 +1,5 @@
 import type { Role } from '../../shared/workbench'
+import { dismissOnOutsideClick } from '../dialog'
 import { ApiError } from './api'
 
 export const roleName = { visitor: '游客', volunteer: '志愿者', admin: '管理员' } satisfies Record<Role, string>
@@ -132,6 +133,7 @@ export function modal(title: string, build: (dialog: HTMLDialogElement) => HTMLE
   close.autofocus = confirming
   header.append(heading, close)
   dialog.append(header,build(dialog))
+  dismissOnOutsideClick(dialog)
   dialog.addEventListener('close', () => dialog.remove(), { once: true })
   document.body.append(dialog)
   dialog.showModal()

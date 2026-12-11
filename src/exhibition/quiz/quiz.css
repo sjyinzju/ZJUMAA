@@ -53,15 +53,15 @@ body:has(#museum-quiz[open]) #enter-quiz {
 
 #museum-quiz {
   inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
+  inline-size: calc(100% - 2rem);
+  block-size: calc(100% - 2rem);
   max-inline-size: none;
   max-block-size: none;
-  margin: 0;
+  margin: auto;
   padding: 0;
-  border: 0;
+  border: 1px solid #795c492f;
   color: #30271f;
-  background: transparent;
+  background: #fffdf84d;
 }
 
 #museum-quiz[open] {
