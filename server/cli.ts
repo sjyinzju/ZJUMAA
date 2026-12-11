@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { issueInvitation } from './auth.ts'
-import { allowRosterImport, pagesUrl, publicUrl } from './config.ts'
+import { allowRosterImport, publicUrl } from './config.ts'
 import { migrate, pool } from './db.ts'
 import { label, memberUid } from './http.ts'
 import { importRoster, readRoster } from './roster.ts'
@@ -17,7 +17,7 @@ try {
   } else if (command === 'invite' && argument) {
     const uid = memberUid.parse(argument)
     const { token, role } = await issueInvitation(uid)
-    const link = new URL(pagesUrl ?? publicUrl)
+    const link = new URL(publicUrl)
     link.pathname = link.pathname.replace(/\/+$/, '') + '/register'
     link.searchParams.set('role', role)
     link.hash = new URLSearchParams({ invite: token }).toString()

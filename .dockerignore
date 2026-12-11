@@ -21,3 +21,7 @@
 **/*.xls
 **/*.xlsm
 **/*.xlsb
+**/.env*
+**/*.dump
+**/*.pem
+**/*.key

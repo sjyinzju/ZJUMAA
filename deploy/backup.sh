@@ -16,7 +16,7 @@ if [ -n "$(docker compose ps --status running -q api)" ]; then
     restart=1
     docker compose stop api
 fi
-docker compose exec -T db pg_dump -U zjumaa -d zjumaa -Fc > "$work/database.dump"
+docker compose exec -T db pg_dump -U zjumaa -d zjumaa -Fc --exclude-table-data=public.sessions > "$work/database.dump"
 tar -cf "$work/uploads.tar" uploads
 if [ "$restart" -eq 1 ]; then docker compose start api; restart=0; fi
 tar -czf "$work/bundle.tar.gz" -C "$work" database.dump uploads.tar

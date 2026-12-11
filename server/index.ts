@@ -1,5 +1,4 @@
 import cookie from '@fastify/cookie'
-import cors from '@fastify/cors'
 import multipart from '@fastify/multipart'
 import rateLimit from '@fastify/rate-limit'
 import Fastify from 'fastify'
@@ -7,7 +6,7 @@ import { mkdir } from 'node:fs/promises'
 import { z, ZodError } from 'zod'
 import { activityHistory, activityRoutes } from './activities.ts'
 import { authRoutes, requireAccount } from './auth.ts'
-import { host, origin, pagesOrigin, port, previewOrigin, sessionSecret, uploads } from './config.ts'
+import { host, origin, port, previewOrigin, sessionSecret, uploads } from './config.ts'
 import { migrate, pool } from './db.ts'
 import { HttpError } from './http.ts'
 import { libraryRoutes } from './library.ts'
@@ -23,18 +22,11 @@ app.decorateRequest('account', null)
 app.register(cookie)
 app.register(multipart, { limits: { files: 1, fields: 0, parts: 2 } })
 app.register(rateLimit, { global: false })
-if (pagesOrigin) app.register(cors, {
-  origin: (sender, callback) => callback(null, sender === pagesOrigin),
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
-  allowedHeaders: ['Content-Type'],
-  maxAge: 600,
-})
 app.addHook('onRequest', async (request, reply) => {
   reply.header('Cache-Control', 'no-store')
   reply.header('X-Content-Type-Options', 'nosniff')
   const sender = request.headers.origin
-  if (!['GET','HEAD','OPTIONS'].includes(request.method) && sender && sender !== origin && sender !== previewOrigin && sender !== pagesOrigin) {
+  if (!['GET','HEAD','OPTIONS'].includes(request.method) && (!sender || sender !== origin && sender !== previewOrigin)) {
     throw new HttpError(403, '请在本站提交请求')
   }
 })

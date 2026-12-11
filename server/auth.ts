@@ -3,7 +3,7 @@ import { promisify } from 'node:util'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { registrationChoiceFields, type Account, type Member, type RegistrationChoiceField, type Role } from '../shared/workbench.ts'
-import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
+import { secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction, type Connection } from './db.ts'
 import { duplicate, HttpError, label, password } from './http.ts'
 
@@ -13,10 +13,6 @@ const lifetime = 30 * 24 * 60 * 60
 const siteCookie = {
   name: secureCookie ? '__Host-zjumaa' : 'zjumaa_session',
   options: { path: '/', secure: secureCookie, httpOnly: true, sameSite: 'lax' },
-} as const
-const pagesCookie = {
-  name: '__Host-zjumaa-pages',
-  options: { ...siteCookie.options, secure: true, sameSite: 'none', partitioned: true },
 } as const
 const rate = { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }
 
@@ -79,10 +75,6 @@ function publicAccount(account: ActiveAccount | null): Account | null {
   return { uid, name, role, member }
 }
 
-function sessionCookie(request: FastifyRequest) {
-  return pagesOrigin && request.headers.origin === pagesOrigin ? pagesCookie : siteCookie
-}
-
 async function matchingMember(db: Connection, identity: StaffIdentity, invite?: string) {
   const { rows: matches } = await db.query<{ id: string; uid: string }>(`
     SELECT id,uid FROM members
@@ -112,7 +104,7 @@ async function bindMember(db: Connection, memberId: string, registration:
   await db.query('DELETE FROM member_invitations WHERE member_id=$1', [memberId])
 }
 
-async function startSession(request: FastifyRequest, reply: FastifyReply, account: LoginRow) {
+async function startSession(reply: FastifyReply, account: LoginRow) {
   const token = randomBytes(32).toString('base64url')
   const active = await transaction(async (db) => {
     let memberId = account.member_id
@@ -133,13 +125,13 @@ async function startSession(request: FastifyRequest, reply: FastifyReply, accoun
     await db.query("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,now() + interval '30 days')", [tokenHash(token), account.id])
     return user
   })
-  const { name, options } = sessionCookie(request)
+  const { name, options } = siteCookie
   reply.setCookie(name, token, { ...options, maxAge: lifetime })
   return active
 }
 
 async function session(request: FastifyRequest, reply: FastifyReply) {
-  const { name, options } = sessionCookie(request)
+  const { name, options } = siteCookie
   const token = request.cookies[name]
   if (!token) return null
   const digest = tokenHash(token)
@@ -268,12 +260,12 @@ export function authRoutes(app: FastifyInstance) {
     }
     if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
     if (row.state === 'rejected') throw new HttpError(403, '注册申请未通过，可以重新注册')
-    const active = await startSession(request, reply, row)
+    const active = await startSession(reply, row)
     return { account: publicAccount(accountView(active)) }
   })
 
   app.post('/logout', async (request, reply) => {
-    const { name, options } = sessionCookie(request)
+    const { name, options } = siteCookie
     const token = request.cookies[name]
     if (token) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [tokenHash(token)])
     reply.clearCookie(name, options)
@@ -300,7 +292,7 @@ export function authRoutes(app: FastifyInstance) {
       throw error
     }
     if (changes.newPassword) {
-      const { name, options } = sessionCookie(request)
+      const { name, options } = siteCookie
       reply.clearCookie(name, options)
     }
     return { loginAgain: Boolean(changes.newPassword) }

@@ -15,6 +15,10 @@ const folderFields = `f.id, coalesce(CASE WHEN f.parent_id IS NULL THEN m.name E
 const folderFrom = 'FROM folders f LEFT JOIN members m ON m.id=f.owner_member_id'
 interface FolderRow extends Omit<Folder, 'canEdit'> { owner_member_id: string | null }
 
+function readable(request: FastifyRequest, owner: string | null) {
+  return owner === null || owner === request.account!.memberId
+}
+
 function editable(request: FastifyRequest, owner: string | null) {
   return owner === null ? request.account!.role === 'admin' : owner === request.account!.memberId
 }
@@ -26,7 +30,7 @@ function folderView(request: FastifyRequest, row: FolderRow): Folder {
 
 async function folderAt(request: FastifyRequest, folder: string, write = false) {
   const { rows: [row] } = await pool.query<FolderRow>(`SELECT ${folderFields} ${folderFrom} WHERE f.id=$1`, [folder])
-  if (!row) throw new HttpError(404, '没有找到文件夹')
+  if (!row || !readable(request, row.owner_member_id)) throw new HttpError(404, '没有找到文件夹')
   if (write && !editable(request, row.owner_member_id)) throw new HttpError(403, '你可以阅读这个文件夹')
   return row
 }
@@ -54,7 +58,7 @@ async function documentAt(request: FastifyRequest, doc: string, write = false) {
   const { rows: [row] } = await pool.query<CloudDocument & { owner_member_id: string | null }>(`
     SELECT d.id,d.title,d.body,d.revision,d.folder_id AS "folderId",d.updated_at AS "updatedAt",f.owner_member_id
     FROM documents d JOIN folders f ON f.id=d.folder_id WHERE d.id=$1`, [doc])
-  if (!row) throw new HttpError(404, '没有找到文档')
+  if (!row || !readable(request, row.owner_member_id)) throw new HttpError(404, '没有找到文档')
   const { owner_member_id, ...value } = row
   const canEdit = editable(request, owner_member_id)
   if (write && !canEdit) throw new HttpError(403, '你可以阅读这篇文档')
@@ -63,7 +67,7 @@ async function documentAt(request: FastifyRequest, doc: string, write = false) {
 
 async function attachmentAt(request: FastifyRequest, file: string, write = false) {
   const { rows: [row] } = await pool.query(`SELECT a.*, f.owner_member_id FROM attachments a JOIN folders f ON f.id=a.folder_id WHERE a.id=$1`, [file])
-  if (!row) throw new HttpError(404, '没有找到附件')
+  if (!row || !readable(request, row.owner_member_id)) throw new HttpError(404, '没有找到附件')
   if (write && !editable(request, row.owner_member_id)) throw new HttpError(403, '你可以下载这个附件')
   return row
 }
@@ -72,7 +76,8 @@ export function libraryRoutes(app: FastifyInstance) {
   const staff = { preHandler: requireStaff }
   app.get('/library', staff, async (request) => {
     const { rows } = await pool.query<FolderRow>(`SELECT ${folderFields} ${folderFrom}
-      WHERE f.parent_id IS NULL ORDER BY m.uid NULLS FIRST`)
+      WHERE f.parent_id IS NULL AND (f.owner_member_id IS NULL OR f.owner_member_id=$1) ORDER BY m.uid NULLS FIRST`,
+    [request.account!.memberId])
     return rows.map((row) => folderView(request, row))
   })
 

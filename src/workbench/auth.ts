@@ -1,7 +1,7 @@
 import { registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
-import { api, apiBase, ApiError, crossOriginApi, type WorkbenchContext } from './api'
-import { el, field, link, message, page, roleName, value, workForm } from './ui'
+import { api, ApiError, type WorkbenchContext } from './api'
+import { el, field, link, page, roleName, value, workForm } from './ui'
 import { wheelField, wheelOptions } from './wheel'
 
 let registrationOptions: RegistrationOptions | undefined
@@ -58,7 +58,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     fields.push(field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 }))
   }
   fields.push(field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 }))
-  const form = workForm(fields,title,async (values,output) => {
+  const form = workForm(fields,title,async (values) => {
     const password = value(values,'password')
     if (registering) {
       const details = role === 'visitor' ? { username:value(values,'identifier') } : {
@@ -75,15 +75,6 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
     }
     try {
       const result = await api<{ account: Account }>('login',{ method:'POST',data:{ identifier:value(values,'identifier'),password },signal:ctx.signal })
-      if (crossOriginApi) {
-        const { account } = await api<{ account: Account | null }>('session',{ signal:ctx.signal })
-        if (!account) {
-          const directLogin = new URL('login',apiBase)
-          message(output,'当前浏览器阻止了登录会话。',true)
-          output.append(' ',link('打开独立工作台',directLogin.href,'work-text-link'))
-          return
-        }
-      }
       ctx.setAccount(result.account)
       ctx.go(authorizedDestination(result.account,params),true)
     } catch (error) {

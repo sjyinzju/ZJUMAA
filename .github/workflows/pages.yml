@@ -17,14 +17,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build -- --base=/ZJUMAA/
+      - run: npm run build -- --base=/ZJUMAA/ --mode public
         env:
-          VITE_API_URL: ${{ vars.ZJUMAA_WORKBENCH_URL || 'https://104-218-100-99.sslip.io/' }}
+          ZJUMAA_WORKBENCH_URL: ${{ vars.ZJUMAA_WORKBENCH_URL || 'https://104-218-100-99.sslip.io/' }}
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
