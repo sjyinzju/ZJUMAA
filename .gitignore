@@ -6,5 +6,13 @@ node_modules/
 /references/
 /.cache/
 /.prep-*/
+/.data/
+.env
+.env.*
+!.env.example
+*.xlsx
+*.xls
+*.xlsm
+*.xlsb
 *.blend
 *.blend[0-9]*

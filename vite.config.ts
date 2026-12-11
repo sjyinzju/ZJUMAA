@@ -11,5 +11,6 @@ for (const folder of ['models', 'paintings', 'previews']) {
 }
 export default defineConfig({
   base: './',
+  server: { proxy: { '/api': 'http://127.0.0.1:8080' } },
   define: { __EXHIBIT_VERSIONS__: JSON.stringify(versions) },
 })

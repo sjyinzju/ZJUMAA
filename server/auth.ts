@@ -1,0 +1,230 @@
+import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { promisify } from 'node:util'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import { roles, type Account, type Member, type Role } from '../shared/workbench.ts'
+import { secureCookie, sessionSecret } from './config.ts'
+import { allocateUid, pool, transaction } from './db.ts'
+import { duplicate, HttpError, label, password } from './http.ts'
+
+const deriveKey = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>
+const scryptParameters = { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 }
+const cookieName = secureCookie ? '__Host-zjumaa' : 'zjumaa_session'
+const lifetime = 30 * 24 * 60 * 60
+const cookie = { path: '/', secure: secureCookie, httpOnly: true, sameSite: 'lax' } as const
+const rate = { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } }
+
+interface ActiveAccount extends Account { id: string; memberId: string | null }
+
+declare module 'fastify' {
+  interface FastifyRequest { account: ActiveAccount | null }
+}
+
+interface AccountRow {
+  id: string
+  member_id: string | null
+  uid: string | null
+  display_name: string
+  role: Role
+  state: string
+  password_hash: string | null
+  enabled: boolean | null
+  member: Member | null
+}
+
+const accountFields = `u.id, u.member_id, coalesce(m.uid,u.visitor_uid) AS uid,
+    coalesce(m.name,u.username,u.display_name) AS display_name, coalesce(m.role,u.registration_role) AS role,
+    u.state, u.password_hash, m.enabled,
+    CASE WHEN m.id IS NOT NULL THEN jsonb_build_object('uid',m.uid,'name',m.name,'department',m.department,
+      'cohort',m.cohort,'status',m.status,'role',m.role,'enabled',m.enabled) END AS member`
+
+export async function hashPassword(value: string) {
+  const salt = randomBytes(16)
+  const key = await deriveKey(value, salt, 64, scryptParameters)
+  return `scrypt$${salt.toString('base64url')}$${key.toString('base64url')}`
+}
+
+async function checksPassword(value: string, stored: string | null) {
+  if (!stored) return false
+  const [, salt, hash] = stored.split('$')
+  const key = await deriveKey(value, Buffer.from(salt, 'base64url'), 64, scryptParameters)
+  return timingSafeEqual(key, Buffer.from(hash, 'base64url'))
+}
+
+function tokenHash(token: string) {
+  if (!sessionSecret || sessionSecret.length < 32) throw new Error('SESSION_SECRET must have at least 32 characters')
+  return createHmac('sha256', sessionSecret).update(token).digest('hex')
+}
+
+function accountView(row: AccountRow): ActiveAccount {
+  return { id: row.id, memberId: row.member_id, uid: row.uid!, name: row.display_name, role: row.role, member: row.member }
+}
+
+function publicAccount(account: ActiveAccount | null): Account | null {
+  if (!account) return null
+  const { uid, name, role, member } = account
+  return { uid, name, role, member }
+}
+
+async function startSession(reply: FastifyReply, account: AccountRow) {
+  const token = randomBytes(32).toString('base64url')
+  await transaction(async (db) => {
+    if (account.member_id) {
+      const member = await db.query('SELECT id FROM members WHERE id=$1 AND enabled AND role=$2 FOR SHARE', [account.member_id, account.role])
+      if (!member.rowCount) throw new HttpError(403, '账号权限已更新，请重新选择身份登录')
+    }
+    const user = await db.query(`SELECT id FROM users WHERE id=$1 AND password_hash=$2 AND state='active'
+      AND member_id IS NOT DISTINCT FROM $3 FOR UPDATE`, [account.id, account.password_hash, account.member_id])
+    if (!user.rowCount) throw new HttpError(401, '账号已更新，请重新登录')
+    await db.query("INSERT INTO sessions (token_hash,user_id,expires_at) VALUES ($1,$2,now() + interval '30 days')", [tokenHash(token), account.id])
+  })
+  reply.setCookie(cookieName, token, { ...cookie, maxAge: lifetime })
+}
+
+async function session(request: FastifyRequest, reply: FastifyReply) {
+  const token = request.cookies[cookieName]
+  if (!token) return null
+  const digest = tokenHash(token)
+  const { rows: [row] } = await pool.query<AccountRow & { renew: boolean }>(`
+    SELECT ${accountFields}, s.expires_at < now() + interval '29 days' AS renew
+    FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN members m ON m.id=u.member_id
+    WHERE s.token_hash=$1 AND s.expires_at > now() AND u.state='active' AND m.enabled IS DISTINCT FROM false`, [digest])
+  if (!row) {
+    reply.clearCookie(cookieName, cookie)
+    return null
+  }
+  if (row.renew) {
+    await pool.query("UPDATE sessions SET expires_at=now() + interval '30 days' WHERE token_hash=$1", [digest])
+    reply.setCookie(cookieName, token, { ...cookie, maxAge: lifetime })
+  }
+  return accountView(row)
+}
+
+export async function requireAccount(request: FastifyRequest, reply: FastifyReply) {
+  request.account = await session(request, reply)
+  if (!request.account) throw new HttpError(401, '请先登录', 'login_required')
+}
+
+export async function requireStaff(request: FastifyRequest, reply: FastifyReply) {
+  await requireAccount(request, reply)
+  if (!request.account?.memberId) throw new HttpError(403, '此栏目面向志愿者')
+}
+
+export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
+  await requireAccount(request, reply)
+  if (request.account?.role !== 'admin') throw new HttpError(403, '此操作需要管理员权限')
+}
+
+export async function issueInvitation(uid: string) {
+  const token = randomBytes(32).toString('base64url')
+  const role = await transaction(async (db) => {
+    const { rows: [member] } = await db.query(`SELECT m.id, m.role, m.enabled,
+      EXISTS(SELECT 1 FROM users WHERE member_id=m.id) AS bound FROM members m WHERE m.uid=$1 FOR UPDATE`, [uid])
+    if (!member) throw new HttpError(404, '没有找到这位成员')
+    if (!member.enabled || member.bound) throw new HttpError(409, '邀请仅适用于尚未绑定的在队成员')
+    await db.query(`INSERT INTO member_invitations(member_id,token_hash,expires_at) VALUES ($1,$2,now() + interval '3 days')
+      ON CONFLICT (member_id) DO UPDATE SET token_hash=excluded.token_hash, expires_at=excluded.expires_at`, [member.id, tokenHash(token)])
+    return member.role as 'volunteer' | 'admin'
+  })
+  return { token, role }
+}
+
+const staffFields = { name: label(80), department: label(80), cohort: label(80), password, invite: z.string().max(128).optional() }
+const registration = z.discriminatedUnion('role', [
+  z.object({ role: z.literal('visitor'), username: label(48), password }),
+  z.object({ role: z.literal('volunteer'), ...staffFields }),
+  z.object({ role: z.literal('admin'), ...staffFields }),
+])
+const login = z.object({ role: z.enum(roles), identifier: label(80), password })
+
+export function authRoutes(app: FastifyInstance) {
+  app.get('/session', async (request, reply) => ({ account: publicAccount(await session(request, reply)) }))
+
+  app.post('/register', rate, async (request, reply) => {
+    const data = registration.parse(request.body)
+    const hash = await hashPassword(data.password)
+    if (data.role === 'visitor') {
+      try {
+        const uid = await transaction(async (db) => {
+          const uid = await allocateUid(db, 'visitor')
+          await db.query(`INSERT INTO users (display_name,username,password_hash,state,visitor_uid)
+            VALUES ($1,$1,$2,'active',$3)`, [data.username, hash, uid])
+          return uid
+        })
+        return reply.code(201).send({ state: 'active', uid })
+      } catch (error) {
+        if (duplicate(error)) throw new HttpError(409, '这个用户名已被使用')
+        throw error
+      }
+    }
+
+    const result = await transaction(async (db) => {
+      const identity = [data.name, data.department, data.cohort, data.role]
+      const invite = data.invite ? (await db.query(`SELECT m.id,m.uid FROM member_invitations i JOIN members m ON m.id=i.member_id
+        WHERE m.name=$1 AND m.department=$2 AND m.cohort=$3 AND m.role=$4 AND m.enabled
+          AND i.token_hash=$5 AND i.expires_at>now() AND NOT EXISTS (SELECT 1 FROM users WHERE member_id=m.id)
+        FOR UPDATE OF m,i`, [...identity, tokenHash(data.invite)])).rows[0] : null
+      const { rows: [previous] } = await db.query(`SELECT id,password_hash FROM users WHERE display_name=$1 AND requested_department=$2
+        AND requested_cohort=$3 AND registration_role=$4 AND state='pending' ORDER BY id DESC LIMIT 1 FOR UPDATE`, identity)
+      const same = previous && await checksPassword(data.password, previous.password_hash)
+      if (invite) {
+        if (same) await db.query("UPDATE users SET member_id=$1,state='active' WHERE id=$2", [invite.id, previous.id])
+        else await db.query(`INSERT INTO users(display_name,requested_department,requested_cohort,registration_role,password_hash,state,member_id)
+          VALUES($1,$2,$3,$4,$5,'active',$6)`, [...identity, hash, invite.id])
+        await db.query('DELETE FROM member_invitations WHERE member_id=$1', [invite.id])
+        return { state: 'active', uid: invite.uid }
+      }
+      if (!same) await db.query(`INSERT INTO users(display_name,requested_department,requested_cohort,registration_role,password_hash)
+        VALUES ($1,$2,$3,$4,$5)`, [...identity, hash])
+      return { state: 'pending' }
+    })
+    return reply.code(201).send(result)
+  })
+
+  app.post('/login', rate, async (request, reply) => {
+    const data = login.parse(request.body)
+    const selector = data.role === 'visitor' ? 'lower(u.username)=lower($1)' : /^1\d{5}$/.test(data.identifier)
+      ? 'm.uid=$1' : 'coalesce(m.name,u.display_name)=$1'
+    const { rows } = await pool.query<AccountRow>(`SELECT ${accountFields} FROM users u LEFT JOIN members m ON m.id=u.member_id
+      WHERE ${selector} AND coalesce(m.role,u.registration_role)=$2 AND u.password_hash IS NOT NULL
+      ORDER BY (u.state='active') DESC, u.id DESC LIMIT 2`, [data.identifier, data.role])
+    const [row, other] = rows
+    if (!row) throw new HttpError(404, '账号尚未注册，请先注册', 'unregistered')
+    if (row.state === 'active' && other?.state === 'active') throw new HttpError(400, '有同名账号，请使用六位 UID 登录')
+    if (!await checksPassword(data.password, row.password_hash)) throw new HttpError(401, '账号或密码有误')
+    if (row.state === 'pending') throw new HttpError(403, '暂未审核通过', 'pending')
+    if (row.state === 'disabled' || row.enabled === false) throw new HttpError(403, '账号已停用')
+    await startSession(reply, row)
+    return { account: publicAccount(accountView(row)) }
+  })
+
+  app.post('/logout', async (request, reply) => {
+    const token = request.cookies[cookieName]
+    if (token) await pool.query('DELETE FROM sessions WHERE token_hash=$1', [tokenHash(token)])
+    reply.clearCookie(cookieName, cookie)
+    return { ok: true }
+  })
+
+  app.patch('/account', { preHandler: requireAccount, ...rate }, async (request, reply) => {
+    const account = request.account!
+    const changes = z.object({ currentPassword: password, newPassword: password.optional(), username: label(48).optional() })
+      .refine((data) => data.newPassword || data.username).parse(request.body)
+    if (changes.username && account.role !== 'visitor') throw new HttpError(403, '人员姓名由团队管理')
+    const { rows: [previous] } = await pool.query('SELECT password_hash FROM users WHERE id=$1', [account.id])
+    if (!await checksPassword(changes.currentPassword, previous.password_hash)) throw new HttpError(401, '当前密码有误')
+    const next = changes.newPassword ? await hashPassword(changes.newPassword) : previous.password_hash
+    try {
+      await transaction(async (db) => {
+        const updated = await db.query(`UPDATE users SET username=coalesce($1,username), password_hash=$2
+          WHERE id=$3 AND password_hash=$4`, [changes.username ?? null, next, account.id, previous.password_hash])
+        if (!updated.rowCount) throw new HttpError(409, '账号已更新，请重新登录')
+        if (changes.newPassword) await db.query('DELETE FROM sessions WHERE user_id=$1', [account.id])
+      })
+    } catch (error) {
+      if (duplicate(error)) throw new HttpError(409, '这个用户名已被使用')
+      throw error
+    }
+    if (changes.newPassword) reply.clearCookie(cookieName, cookie)
+    return { loginAgain: Boolean(changes.newPassword) }
+  })
+}
