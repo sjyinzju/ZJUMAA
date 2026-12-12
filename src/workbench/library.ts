@@ -1,6 +1,6 @@
 import './library.css'
-import type { CloudDocument, Folder, FolderContents } from '../../shared/workbench'
-import { renderDocument, showDocumentSection } from '../documents/document'
+import type { Account, CloudDocument, DocumentEntry, Folder, FolderContents } from '../../shared/workbench'
+import { renderDocument } from '../documents/document'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { icon } from './icons'
@@ -8,6 +8,16 @@ import { button, confirmAction, displayDate, downloadFile, el, field, flash, lin
 
 const folderHref = (id: string) => pageHref('knowledge',{ folder:id })
 const docHref = (id: string) => pageHref('knowledge',{ document:id })
+const folderName = (folder: Folder) => folder.ownerUid && !folder.parentId ? '个人云文档' : folder.name
+type LoadFolder = (id: string) => Promise<FolderContents>
+type Recent = Pick<DocumentEntry,'id'|'title'>[]
+const sessions = new WeakMap<Account,{recent: Recent; sidebarOpen: boolean}>()
+
+function entryControl<T extends HTMLElement>(control: T, symbol: 'folder' | 'team' | 'document' | 'download') {
+  control.classList.add('work-library-entry')
+  control.replaceChildren(icon(symbol),el('span','',control.textContent ?? ''))
+  return control
+}
 
 function downloadControl(item: FolderContents['attachments'][number], signal: AbortSignal, status: HTMLElement) {
   const path = `library/attachments/${item.id}/download`
@@ -26,14 +36,163 @@ function downloadControl(item: FolderContents['attachments'][number], signal: Ab
   return entryControl(control,'download')
 }
 
-function entryControl(control: HTMLElement, symbol: 'folder' | 'document' | 'download') {
-  control.classList.add('work-library-entry')
-  control.replaceChildren(icon(symbol),el('span','',control.textContent ?? ''))
-  return control
+function searchLibrary(roots: Folder[], recent: Recent, loadFolder: LoadFolder, signal: AbortSignal) {
+  const dialog = modal('搜索知识库',(dialog) => {
+    const body = el('div','work-library-search')
+    const input = el('input')
+    input.type = 'search'
+    input.placeholder = '搜索文档、文件夹和附件…'
+    input.setAttribute('aria-label','按名称搜索')
+    input.autofocus = true
+    const status = flash()
+    const feedback = flash()
+    const results = el('div','work-search-results')
+    body.append(input,status,results,feedback)
+    const folders: FolderContents[] = []
+    const queue = [...roots]
+    let indexing = false
+
+    function render(added?: FolderContents) {
+      const query = input.value.trim().toLowerCase()
+      if (!query) {
+        message(status,'')
+        results.replaceChildren()
+        if (recent.length) results.append(el('strong','work-library-note','最近访问'),
+          ...recent.map((item) => entryControl(link(item.title,docHref(item.id)),'document')))
+        return
+      }
+      const matches = document.createDocumentFragment()
+      const add = (item: HTMLElement, path: string) => {
+        item.append(el('small','',path))
+        matches.append(item)
+      }
+      for (const group of added ? [added] : folders) {
+        const path = group.path.map((part) => part.name).join(' / ')
+        if (folderName(group.folder).toLowerCase().includes(query)) {
+          add(entryControl(link(folderName(group.folder),folderHref(group.folder.id)),'folder'),path)
+        }
+        for (const doc of group.documents) {
+          if (doc.title.toLowerCase().includes(query)) add(entryControl(link(doc.title,docHref(doc.id)),'document'),path)
+        }
+        for (const attachment of group.attachments) {
+          if (attachment.name.toLowerCase().includes(query)) add(downloadControl(attachment,signal,feedback),path)
+        }
+      }
+      if (added) results.append(matches)
+      else results.replaceChildren(matches)
+      message(status,indexing && queue.length ? '正在搜索…' : results.childElementCount ? '' : '未找到匹配的内容')
+    }
+
+    async function search() {
+      if (indexing || !queue.length || !input.value.trim()) return render()
+      indexing = true
+      render()
+      try {
+        while (queue.length && dialog.open && input.value.trim()) {
+          const group = await loadFolder(queue[0].id)
+          queue.shift()
+          folders.push(group)
+          queue.push(...group.folders)
+          if (dialog.open) render(group)
+        }
+        indexing = false
+      } catch (error) {
+        indexing = false
+        if (!signal.aborted) message(status,problem(error),true)
+      }
+    }
+    results.addEventListener('click',(event) => {
+      if ((event.target as Element).closest('a')) dialog.close()
+    })
+    input.addEventListener('input',search)
+    input.addEventListener('keydown',(event) => {
+      if (event.key === 'Enter' && !event.isComposing) results.querySelector<HTMLElement>('.work-library-entry')?.click()
+    })
+    render()
+    return body
+  })
+  const close = () => dialog.close()
+  signal.addEventListener('abort',close,{ once:true })
+  dialog.addEventListener('close',() => signal.removeEventListener('abort',close),{ once:true })
+}
+
+function documentTree(roots: Folder[], current: FolderContents, doc: CloudDocument | undefined, recent: Recent, loadFolder: LoadFolder, signal: AbortSignal) {
+  const nav = el('nav','work-doc-nav')
+  nav.setAttribute('aria-label','知识库目录')
+  const search = button('搜索知识库',() => searchLibrary(roots,recent,loadFolder,signal),'work-button work-library-find')
+  search.prepend(icon('search'))
+  search.append(el('kbd','',navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K'))
+  nav.append(search)
+  document.addEventListener('keydown',(event) => {
+    if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey) &&
+      !(event.target as Element).closest('input,textarea,[contenteditable=true],dialog') && !document.querySelector('dialog[open]')) {
+      event.preventDefault()
+      search.click()
+    }
+  },{ signal })
+
+  function docLink(item: Recent[number]) {
+    const row = entryControl(link(item.title,docHref(item.id)),'document')
+    if (item.id === doc?.id) row.setAttribute('aria-current','page')
+    return row
+  }
+
+  function branch(item: Folder) {
+    const section = el('div','work-library-branch')
+    const row = el('div','work-library-row')
+    const title = folderName(item)
+    const target = entryControl(link(title,folderHref(item.id)),item.parentId || item.ownerUid ? 'folder' : 'team')
+    if (!doc && item.id === current.folder.id) target.setAttribute('aria-current','page')
+    const children = el('div','work-library-children')
+    children.hidden = true
+    const toggle = button('',() => void expand(children.hidden),'work-row-action work-library-toggle')
+    toggle.append(icon('chevron'))
+    toggle.setAttribute('aria-label',title + '的子目录')
+    toggle.setAttribute('aria-expanded','false')
+    row.append(toggle,target)
+    section.append(row,children)
+    async function expand(open: boolean) {
+      toggle.setAttribute('aria-expanded',String(open))
+      children.hidden = !open
+      if (!open || children.childElementCount || children.hasAttribute('aria-busy')) return
+      children.setAttribute('aria-busy','true')
+      try {
+        const items = await loadFolder(item.id)
+        if (signal.aborted) return
+        children.replaceChildren(...items.folders.map(branch),...items.documents.map(docLink))
+        if (!children.childElementCount) children.append(el('span','work-library-note',items.attachments.length ? '仅含附件' : '空文件夹'))
+      } catch (error) {
+        if (!signal.aborted) children.textContent = problem(error)
+      } finally {
+        children.removeAttribute('aria-busy')
+      }
+    }
+    if (current.path.some((part) => part.id === item.id)) void expand(true)
+    return section
+  }
+
+  nav.append(el('strong','work-library-note','文档空间'), ...roots.map(branch))
+  const last = recent.filter((item) => item.id !== doc?.id)
+  if (last.length) nav.append(el('strong','work-library-note','最近访问'),...last.map(docLink))
+  return nav
+}
+
+function breadcrumb(current: FolderContents, document?: CloudDocument) {
+  const nav = el('nav','work-breadcrumb')
+  nav.setAttribute('aria-label','文件路径')
+  nav.append(link('知识库',pageHref('knowledge')))
+  current.path.forEach((item,index) => {
+    const title = !index && current.folder.ownerUid ? '个人云文档' : item.name
+    const crumb = !document && item.id === current.folder.id ? el('span','',title) : link(title,folderHref(item.id))
+    nav.append(icon('chevron'),crumb)
+  })
+  if (document) nav.append(icon('chevron'),el('span','',document.title))
+  nav.lastElementChild!.setAttribute('aria-current','page')
+  return nav
 }
 
 function askName(title: string, name: string, apply: (name: string) => Promise<void>, max = 120) {
-  modal(title,(dialog) => workForm([field({ name:'name',label:'名称',value:name,max })],'保存',async (data) => {
+  modal(title,(dialog) => workForm([field({ name:'name',label:'名称',value:name,max })], name ? '保存' : '创建',async (data) => {
     await apply(value(data,'name'))
     dialog.close()
   }))
@@ -45,184 +204,152 @@ function controlRow(...controls: Node[]) {
   return row
 }
 
-function listFolders(roots: Folder[]) {
-  const frame = page('知识库','查阅团队资料，整理个人文档。')
-  frame.classList.add('work-library')
-  const list = el('div','work-library-grid')
-  for (const root of roots) {
-    const item = link('',folderHref(root.id),'work-card work-library-volume')
-    const mark = el('span','work-library-mark')
-    mark.append(icon(root.ownerUid ? 'folder' : 'team'))
-    const text = el('div','work-library-volume-text')
-    text.append(el('span','',root.ownerUid ? '个人云文档' : '团队共享'),el('h2','',root.name))
-    item.append(mark,text,icon('arrow'))
-    list.append(item)
-  }
-  frame.append(roots.length ? list : el('p','work-empty','暂无知识库目录'))
-  return frame
+function folderTools(id: string, ctx: WorkbenchContext) {
+  const collection = `library/folders/${id}`
+  const create = button('新建文档',() => askName('新建文档','',async (title) => {
+    const created = await api<{ id:string }>(`${collection}/documents`,{method:'POST',data:{title}})
+    ctx.go(pageHref('knowledge',{ document:created.id,edit:'1' }))
+  }),'work-button work-primary')
+  create.prepend(icon('plus'))
+  const newFolder = button('新建文件夹',() => askName('新建文件夹','',async (name) => {
+    await api(`${collection}/folders`,{method:'POST',data:{name}})
+    ctx.go(currentHref(),true)
+  }))
+  newFolder.prepend(icon('folder'))
+  const upload = button('上传附件',() => modal('上传附件',(dialog) => workForm([
+    field({name:'file',label:'文件',type:'file',accept:'.doc,.docx,.xlsx,.pdf,.png,.jpg,.jpeg'}),
+  ],'上传',async (data) => {
+    await api(`${collection}/attachments`,{method:'POST',data})
+    dialog.close()
+    ctx.go(currentHref(),true)
+  })))
+  upload.prepend(icon('upload'))
+  return controlRow(create,newFolder,upload)
 }
 
-async function openFolder(id: string, ctx: WorkbenchContext) {
-  const { folder, path, folders, documents, attachments } = await api<FolderContents>(`library/folders/${encodeURIComponent(id)}`,{ signal:ctx.signal })
-  const frame = page(folder.name)
-  frame.classList.add('work-library')
-  const breadcrumb = el('nav','work-breadcrumb')
-  breadcrumb.setAttribute('aria-label','文件夹路径')
-  breadcrumb.append(link('知识库',pageHref('knowledge')))
-  for (const item of path) {
-    const crumb = item.id === folder.id ? el('span','',item.name) : link(item.name,folderHref(item.id))
-    if (item.id === folder.id) crumb.setAttribute('aria-current','page')
-    breadcrumb.append(icon('chevron'),crumb)
-  }
-  frame.prepend(breadcrumb)
-  const collection = `library/folders/${folder.id}`
-  const reload = () => ctx.go(currentHref(),true)
-  const library = el('section','work-section work-library-contents')
+function showFolder(article: HTMLElement, current: FolderContents, ctx: WorkbenchContext, recent: Recent) {
+  const { folder, folders, documents, attachments } = current
+  article.classList.add('work-library-contents')
   const header = el('header','work-split')
-  header.append(el('h2','','文件夹内容'))
-  if (folder.canEdit) {
-    const create = button('新建文档',() => askName('新建文档','',async (title) => {
-      const created = await api<{ id:string }>(`${collection}/documents`,{method:'POST',data:{title}})
-      ctx.go(docHref(created.id))
-    }),'work-button work-primary')
-    create.prepend(icon('plus'))
-    const newFolder = button('新建文件夹',() => askName('新建文件夹','',async (name) => {
-      await api(`${collection}/folders`,{method:'POST',data:{name}})
-      reload()
-    }))
-    const upload = button('上传附件',() => modal('上传附件',(dialog) => workForm([
-      field({name:'file',label:'文件',type:'file',accept:'.doc,.docx,.xlsx,.pdf,.png,.jpg,.jpeg'}),
-    ],'上传',async (data) => { await api(`${collection}/attachments`,{method:'POST',data}); dialog.close(); reload() })))
-    upload.prepend(icon('upload'))
-    header.append(controlRow(create,newFolder,upload))
+  header.append(el('h1','',folderName(folder)))
+  if (folder.canEdit) header.append(folderTools(folder.id,ctx))
+  else header.append(el('span','work-tag','只读'))
+  const notice = flash()
+  const reload = () => ctx.go(currentHref(),true)
+
+  function operations(type: 'folders'|'documents'|'attachments', id: string, name: string) {
+    if (!folder.canEdit) return ''
+    const path = `library/${type}/${id}`
+    return operationButton(name,(dialog,next) => {
+      const actions = controlRow()
+      if (type !== 'documents') {
+        actions.append(button('重命名',() => next(() => askName('重命名',name,async (value) => {
+          await api(path,{method:'PATCH', data:{ name:value }})
+          reload()
+        },type === 'attachments' ? 180 : 120)),'work-row-action'))
+      } else {
+        const edit = link('编辑文档',pageHref('knowledge',{ document:id,edit:'1' }),'work-text-link')
+        edit.addEventListener('click',() => dialog.close())
+        actions.append(edit)
+      }
+      actions.append(button('删除',() => next(() => confirmAction(`删除「${name}」`,'确认删除',async () => {
+        await api(path,{method:'DELETE'})
+        const index = recent.findIndex((item) => item.id === id)
+        if (index !== -1) recent.splice(index,1)
+        reload()
+      })),'work-row-action work-destructive'))
+      return actions
+    })
   }
-  const folderRows = folders.map((item) => [entryControl(link(item.name,folderHref(item.id),'work-text-link'),'folder'),'文件夹','—',folder.canEdit ? operationButton(item.name,(_dialog,next) => controlRow(
-    button('重命名',() => next(() => askName('重命名文件夹',item.name,async (name) => {
-      await api(`library/folders/${item.id}`,{method:'PATCH',data:{name}}); reload()
-    })),'work-row-action'),
-    button('删除',() => next(() => confirmAction(`删除文件夹 ${item.name}`,'确认删除',async () => {
-      await api(`library/folders/${item.id}`,{method:'DELETE'}); reload()
-    })),'work-row-action work-destructive'),
-  )) : ''])
-  const docRows = documents.map((item) => [entryControl(link(item.title,docHref(item.id),'work-text-link'),'document'),'云文档',displayDate(item.updatedAt),folder.canEdit
-    ? operationButton(item.title,(_dialog,next) => controlRow(button('删除',() => next(() => confirmAction(`删除《${item.title}》`,'确认删除',async () => {
-      await api(`library/documents/${item.id}`,{method:'DELETE'}); reload()
-    })),'work-row-action work-destructive'))) : ''])
-  const status = flash()
+  const folderRows = folders.map((item) => [entryControl(link(item.name,folderHref(item.id)),'folder'),'文件夹','—',operations('folders',item.id,item.name)])
+  const docRows = documents.slice().sort((a,b) => b.updatedAt.localeCompare(a.updatedAt)).map((item) => [
+    entryControl(link(item.title,docHref(item.id)),'document'),'云文档',displayDate(item.updatedAt),operations('documents',item.id,item.title),
+  ])
   const fileRows = attachments.map((item) => {
     const size = item.bytes >= 1024 * 1024 ? `${(item.bytes/1024/1024).toFixed(1)} MB` : `${Math.max(1,Math.ceil(item.bytes/1024))} KB`
-    return [downloadControl(item,ctx.signal,status),'附件',size,folder.canEdit ? operationButton(item.name,(_dialog,next) => controlRow(
-        button('重命名',() => next(() => askName('重命名附件',item.name,async (name) => {
-          await api(`library/attachments/${item.id}`,{method:'PATCH',data:{name}}); reload()
-        },180)),'work-row-action'),
-        button('删除',() => next(() => confirmAction(`删除 ${item.name}`,'确认删除',async () => {
-          await api(`library/attachments/${item.id}`,{method:'DELETE'}); reload()
-        })),'work-row-action work-destructive'),
-    )) : '']
+    return [downloadControl(item,ctx.signal,notice),'附件',size,operations('attachments',item.id,item.name)]
   })
   const columns = ['名称','类型','更新或大小']
   const rows = [...folderRows,...docRows,...fileRows]
   const table = folder.canEdit
     ? operationTable(columns,rows,'这个文件夹暂时为空')
-    : rowsTable(columns,rows.map((row) => row.slice(0,3)),'这个文件夹暂时为空')
-  library.append(header,table,status)
-  frame.append(library)
-  return frame
-}
-
-async function editorModule() {
-  const module = await import('quill')
-  await import('quill/dist/quill.snow.css')
-  return module
-}
-
-async function openDocument(id: string, ctx: WorkbenchContext, params: URLSearchParams) {
-  const [data, { default: Quill }] = await Promise.all([
-    api<CloudDocument>(`library/documents/${encodeURIComponent(id)}`,{ signal:ctx.signal }),editorModule(),
-  ])
-  const frame = el('div',`workbench work-cloud${data.canEdit ? ' work-cloud-editable' : ''}`)
-  const article = el('article')
-  const nav = el('nav','work-doc-nav')
-  nav.setAttribute('aria-label','文件位置')
-  nav.append(link('知识库',pageHref('knowledge')),link('返回文件夹',folderHref(data.folderId)))
-  const title = el('h1','',data.title)
-  const update = el('p','work-meta',`更新于 ${displayDate(data.updatedAt)}`)
-  const editor = el('div','work-editor')
-  article.append(title,update)
-  if (data.canEdit) {
-    const panel = el('div')
-    panel.append(editor)
-    article.append(workForm([field({name:'title',label:'文档标题',value:data.title,max:120}),panel],'保存文档',async (values,notice)=>{
-      const input = { title:value(values,'title'),body:{ops:quill.getContents().ops},revision:data.revision }
-      const saved = await api<{revision:number;updatedAt:string}>(`library/documents/${data.id}`,{method:'PUT',data:input})
-      data.revision = saved.revision
-      title.textContent = input.title
-      update.textContent = `更新于 ${displayDate(saved.updatedAt)}`
-      updateOutline()
-      message(notice,'已保存')
-    }))
-  } else article.append(editor)
-  const quill = new Quill(editor,{
-    theme:'snow', bounds:editor, readOnly:!data.canEdit, formats:['header','bold','italic','underline','list','link'],
-    modules:{ toolbar:data.canEdit ? [[{header:2}],['bold','italic','underline'],[{list:'ordered'},{list:'bullet'}],['link','clean']] : false },
-    placeholder:data.canEdit ? '撰写正文…' : undefined,
-  })
-  quill.root.setAttribute('aria-label','文档正文')
-  if (data.canEdit) {
-    quill.root.setAttribute('role','textbox')
-    quill.root.setAttribute('aria-multiline','true')
-    labelFormattingControls(editor.previousElementSibling!)
-    editor.querySelector<HTMLInputElement>('.ql-tooltip input')?.setAttribute('aria-label','链接网址')
+    : rowsTable(columns,rows.map((row) => row.slice(0,3)),'这个文件夹暂时为空',folderName(folder))
+  article.append(header)
+  if (rows.length) {
+    const filters = el('nav','work-tabs')
+    filters.setAttribute('aria-label','文件类型')
+    const list = table.querySelectorAll('tbody tr')
+    for (const label of ['全部','云文档','文件夹','附件']) {
+      const count = label === '全部' ? rows.length : rows.filter((row) => row[1] === label).length
+      if (!count) continue
+      const filter = button(label,() => {
+        for (const item of filters.children) item.setAttribute('aria-pressed',String(item === filter))
+        list.forEach((row,index) => { (row as HTMLTableRowElement).hidden = label !== '全部' && rows[index][1] !== label })
+      },'')
+      filter.setAttribute('aria-pressed',String(label === '全部'))
+      filter.append(el('span','',String(count)))
+      filters.append(filter)
+    }
+    article.append(filters)
   }
-  quill.setContents(data.body.ops)
-  const refreshOutline = renderDocument(frame,{ article,navigation:nav,sectionHref:(section)=>pageHref('knowledge',{ document:data.id,section }) })
-  function updateOutline() {
-    quill.root.querySelectorAll('h2').forEach((heading,index) => { heading.id = `document-section-${index+1}` })
-    refreshOutline()
-    showDocumentSection(frame,new URLSearchParams(location.search).get('section') ?? '')
-  }
-  updateOutline()
-  frame.addEventListener('click',(event)=>{
-    const anchor=(event.target as Element).closest<HTMLAnchorElement>('a[data-section]')
-    if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
-    const heading = showDocumentSection(frame,anchor.dataset.section!)
-    if (!heading) return
-    history.replaceState(history.state,'',anchor.href)
-    heading.focus({ preventScroll:true })
-    heading.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
-  })
-  const section=params.get('section')
-  if (section) requestAnimationFrame(()=>{
-    if (!ctx.signal.aborted) showDocumentSection(frame,section)?.scrollIntoView({block:'start'})
-  })
-  return frame
-}
-
-function labelFormattingControls(toolbar: Element) {
-  toolbar.setAttribute('role','group')
-  toolbar.setAttribute('aria-label','正文格式')
-  const labels = {
-    '.ql-header': '小标题', '.ql-bold': '加粗', '.ql-italic': '斜体', '.ql-underline': '下划线',
-    '.ql-list[value="ordered"]': '编号列表', '.ql-list[value="bullet"]': '项目列表',
-    '.ql-link': '插入链接', '.ql-clean': '清除格式',
-  }
-  for (const [selector,label] of Object.entries(labels)) {
-    const control = toolbar.querySelector<HTMLButtonElement>(selector)!
-    control.setAttribute('aria-label',label)
-    control.title = label
-  }
+  article.append(table,notice)
 }
 
 export async function library(ctx: WorkbenchContext, params: URLSearchParams) {
-  const folder = params.get('folder')
-  const document = params.get('document')
-  if (folder) return openFolder(folder,ctx)
-  if (document) return openDocument(document,ctx,params)
-  const roots = await api<Folder[]>('library',{ signal:ctx.signal })
-  if (params.get('view') === 'mine') {
-    const mine = roots.find((root)=>root.ownerUid===ctx.account!.uid)
-    if (mine) return openFolder(mine.id,ctx)
+  const { signal } = ctx
+  const id = params.get('document')
+  const [roots,doc,editor] = await Promise.all([
+    api<Folder[]>('library',{signal}),
+    id ? api<CloudDocument>(`library/documents/${encodeURIComponent(id)}`,{signal}) : null,
+    id ? import('./library-editor') : null,
+  ])
+  const selected = roots.find((item) => params.get('view') === 'mine' ? item.ownerUid === ctx.account!.uid : !item.ownerUid)
+  const folderId = doc?.folderId ?? (params.get('folder') || selected?.id || roots[0]?.id)
+  if (!folderId) return page('知识库','暂无知识库目录')
+  const cache = new Map<string,Promise<FolderContents>>()
+  function loadFolder(id: string) {
+    let pending = cache.get(id)
+    if (!pending) {
+      pending = api<FolderContents>(`library/folders/${encodeURIComponent(id)}`,{signal})
+      cache.set(id,pending)
+      pending.catch(() => cache.delete(id))
+    }
+    return pending
   }
-  return listFolders(roots)
+  const current = await loadFolder(folderId)
+  const session = sessions.get(ctx.account!) ?? { recent:[] as Recent,sidebarOpen:true }
+  sessions.set(ctx.account!,session)
+  const { recent } = session
+  if (doc && !signal.aborted) {
+    const previous = recent.findIndex((item) => item.id === doc.id)
+    if (previous !== -1) recent.splice(previous,1)
+    recent.unshift({id:doc.id,title:doc.title})
+    recent.length = Math.min(5,recent.length)
+  }
+  const frame = el('div','workbench work-cloud work-library')
+  const article = el('article')
+  const nav = documentTree(roots,current,doc ?? undefined,recent,loadFolder,signal)
+  const refresh = renderDocument(frame,{ article,navigation:nav,sectionHref:(section) => doc ? pageHref('knowledge',{ document:doc.id,section }) : '' })
+  const sidebar = frame.querySelector<HTMLDetailsElement>('.document-library')!
+  const compact = matchMedia('(max-width: 960px)')
+  const syncSidebar = () => { sidebar.open = !compact.matches && session.sidebarOpen }
+  syncSidebar()
+  compact.addEventListener('change',syncSidebar,{ signal })
+  sidebar.addEventListener('toggle',() => { if (!compact.matches) session.sidebarOpen = sidebar.open },{ signal })
+  const summary = sidebar.querySelector('summary')!
+  summary.replaceChildren(icon('chevron'),el('span','','知识库目录'))
+  summary.setAttribute('aria-label','知识库目录')
+  article.append(breadcrumb(current,doc ?? undefined))
+  if (doc && editor) {
+    editor.showDocument(frame,article,doc,params,ctx,refresh,(title) => {
+      article.querySelector('.work-breadcrumb [aria-current]')!.textContent = title
+      const sidebarLink = nav.querySelector('[aria-current] span')
+      if (sidebarLink) sidebarLink.textContent = title
+      const ref = recent.find((item) => item.id === doc.id)
+      if (ref) ref.title = title
+      const item = current.documents.find((item) => item.id === doc.id)
+      if (item) item.title = title
+    })
+  } else showFolder(article,current,ctx,recent)
+  return frame
 }
