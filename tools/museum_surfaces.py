@@ -72,15 +72,16 @@ def masonry():
     wash=np.exp(-((u%3-1.5)/(1.75-.19*height))**2-((height-3.3)/1.8)**2)
     inside+=wash[:,:,None]*[29,22,13]
     save_rgb("inner-wall.jpg",inside)
-    def edge(t):
-        a=np.clip(t,0,1)
-        return a*a*(3-2*a)
-    aperture=(u+.44*height)%3
-    beam=edge((aperture-.32)*4)*edge((2.33-aperture)*4)
-    for level in [3.65,4.8]:
-        beam*=.32+.68*edge(np.abs(height-level)*8)
-    beam*=edge((height-1.5)*1.9)*edge((6.1-height)*2.1)
-    save_rgb("sunlit-wall.jpg",inside+beam[:,:,None]*[98,59,18])
+
+
+def oak():
+    # Long quarter-cut grain, with a slight change in tone between veneers.
+    y,x=np.indices((1024,512),dtype=np.float32)
+    split=x//64
+    phase=x*1.44+2.4*np.sin(y*.004+split*1.4)+.54*np.sin(y*.018+x*.08)
+    grain=noise((1,512),21)*6+noise(x.shape,36)*3+4*np.cos(phase)
+    grain+=9*np.sin(phase*.1)+8*np.sin(split*2.6)-12*(x%64==0)
+    save_rgb("oak.jpg",np.array([107,80,56])+grain[:,:,None]*[1,.84,.71])
 
 
 def floor():
@@ -243,15 +244,19 @@ def signage():
     buffer=BytesIO()
     family.save(buffer)
     buffer.seek(0)
-    font=ImageFont.truetype(buffer,92)
-    draw.text((800,78),"浙江大学艺术与考古博物馆",fill=(61,65,63,255),font=font,
-              anchor="mm",stroke_width=0)
+    font=ImageFont.truetype(buffer,77)
+    latin=font.font_variant(size=98)
+    for offset,ink in [(3,(48,38,27,115)),(0,(47,56,55,255))]:
+        draw.text((428+offset,80+offset),"ZJUMAA",fill=ink,font=latin,anchor="rm")
+        draw.text((491+offset,80+offset),"浙江大学艺术与考古博物馆",fill=ink,font=font,anchor="lm")
+    draw.rectangle((458,39,460,122),fill=(80,83,76,255))
     img.save(OUT/"portal.png")
 
 
 if __name__=="__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     masonry()
+    oak()
     paving()
     floor()
     leaf_spray()
