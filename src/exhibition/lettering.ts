@@ -13,9 +13,8 @@ import {
   Vector2,
   type WebGLRenderer,
 } from 'three'
-import { exhibits } from './copy'
 import { idle } from './idle'
-import { stackedView } from './route'
+import { stackedView, stations } from './route'
 
 const fontFamily = getComputedStyle(document.documentElement).fontFamily
 
@@ -54,7 +53,7 @@ function drawExhibit(index: number, size: Layout, dpr: number) {
   }
   font(400, body, body * 0.045)
   const lines: string[] = []
-  const { name, text } = exhibits[index]
+  const { name, text } = stations[index]
   let line = ''
   for (const c of text) {
     if (line && ctx.measureText(line + c).width > block - body && !'，。；、：」'.includes(c)) {
@@ -254,7 +253,7 @@ export class Lettering {
   private async prepare() {
     if (!this.width || !this.height) return
     const generation = this.generation
-    for (const key of [...this.overlays, ...exhibits.keys()]) {
+    for (const key of [...this.overlays, ...stations.keys()]) {
       await idle()
       if (generation !== this.generation) return
       if (typeof key !== 'number' && !key.getClientRects().length) continue

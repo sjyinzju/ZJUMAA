@@ -149,10 +149,10 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   const studio = lights(front, false)
   const main = studio.sun
   const rim = new DirectionalLight(0xffe1a8, 0)
-  const torch = new SpotLight(0xffedcc,0,5,.33,.94)
+  const torch = new SpotLight(0xffedd1,0,5,.37,.92)
   front.add(rim,torch,torch.target)
   // The display case has its own soft light. A single source follows the
-  // occupied bay and fades out between stands instead of lighting all ten.
+  // occupied bay and fades out between stands instead of lighting every object.
   const track = new SpotLight(0xffedd1,0,5,.37,.92)
   scene.add(track,track.target)
   // The broad gallery light becomes a raking key as the exhibit leaves its stand.
@@ -171,27 +171,34 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     rim.position.set(1.6, 0.7 + arc * 0.5, -1.25).applyQuaternion(camera.quaternion)
     rim.intensity = blend * (paper ? 0 : stone ? 0.82 : 3.35)
     front.environmentIntensity = scene.environmentIntensity * (1-blend) + blend * (paper ? .49 : stone ? .32 : .68) * (1-.35*lens)
-    torch.intensity = lens * (stone ? 11 : 19)
-    if (lens > 0) {
+    // Carry the light from the mount into the foreground pass, then hand
+    // the same spotlight over to the visitor when the lens opens.
+    torch.intensity = (1-blend)*track.intensity + lens*(stone ? 11 : 19)
+    if (blend < 1) {
+      torch.position.copy(track.position)
+      torch.target.position.copy(track.target.position)
+    } else if (lens > 0) {
       torch.position.set(cursor.x*1.88-.32,cursor.y*1.72+.46,-.4)
       torch.target.position.set(cursor.x*.82,cursor.y*.62,-1.95)
       camera.localToWorld(torch.position)
       camera.localToWorld(torch.target.position)
     }
   }
+  const rooms = { 1: new Group(), 4: new Group() }
+  scene.add(rooms[1], rooms[4])
   const supports = stations.map((_, i) => plinth(i))
-  supports.forEach((p) => {
+  supports.forEach((p,i) => {
     p.group.traverse((o) => {
       if (o instanceof Mesh && o.material === paper) {
         o.castShadow = true
         o.receiveShadow = true
       }
     })
-    scene.add(p.group)
+    rooms[stations[i].hall].add(p.group)
   })
   const assets = stations.map((s) => {
     const pivot = new Group()
-    scene.add(pivot)
+    rooms[s.hall].add(pivot)
     return {
       pivot,
       home: new Vector3(s.x, s.base[1], s.z),
@@ -224,10 +231,14 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   let previousLight = -1
   function setTime(light: number, entry: number, i: number, weight: number) {
     facade.update(light,entry)
+    // Keep both open doorways visible from the crossing. Once inside,
+    // the opaque walls hide the opposite gallery and all its mounts.
+    rooms[1].visible = camera.position.z < -13 && camera.position.z > -31
+    rooms[4].visible = camera.position.x > -4 && camera.position.z < 2
     const station = stations[i]
     track.target.position.copy(assets[i].home)
     track.position.set(1.15,1.95,1.15).applyAxisAngle(up,station.yaw).add(track.target.position)
-    track.intensity = weight * (6 + light*27)
+    track.intensity = weight * (station.kind === 'painting' ? 5 + light*15 : 8 + light*29)
     if (light === previousLight) return
     previousLight = light
     outdoors.setTime(light)
@@ -330,7 +341,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
 
   function display(i: number, focused: boolean) {
     const a = assets[i]
-    const layer = focused ? front : scene
+    const layer = focused ? front : rooms[stations[i].hall]
     if (a.pivot.parent !== layer) layer.add(a.pivot)
     // Gallery silhouettes and the pool reflection never need the macro mesh.
     // Keep its texture and lighting program resident in the foreground only.
@@ -391,7 +402,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   function preload(current: number, destination: number, direction: number) {
     const order = [destination, current, destination + direction, current + direction,
       destination + 2 * direction, destination - direction]
-    queue = [...new Set(order)].filter(i => i >= 0 && i < stations.length)
+    queue = [...new Set(order)].filter(i => stations[i]?.hall === stations[current].hall)
     pump()
   }
 

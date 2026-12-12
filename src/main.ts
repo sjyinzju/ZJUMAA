@@ -155,7 +155,7 @@ function focusHeading(target: HTMLElement | null) {
   target.focus({ preventScroll: true })
 }
 
-function showEntrance(atMenu: boolean, changed: boolean, focus: boolean, exhibit?: string | null) {
+function showEntrance(atMenu: boolean, changed: boolean, focus: boolean, params?: URLSearchParams) {
   if (!tour) {
     const opening = poster.content.cloneNode(true) as DocumentFragment
     const image = opening.querySelector('img')!
@@ -173,8 +173,8 @@ function showEntrance(atMenu: boolean, changed: boolean, focus: boolean, exhibit
       })
   }
   if (changed) void tour.then((gallery) => {
-    gallery?.resume(atMenu,exhibit)
-    if (focus && !exhibition.hidden && !exhibit) {
+    gallery?.resume(atMenu,params)
+    if (focus && !exhibition.hidden && !params?.has('exhibit') && !params?.has('hall')) {
       const target = atMenu ? (returnFocus?.isConnected ? returnFocus : navigation.querySelector('a')) : hero.querySelector('h1')
       target?.focus({ preventScroll: true })
     }
@@ -214,7 +214,7 @@ async function showLocation(focus = false, smooth = false) {
       window.scrollTo({ top: 0, behavior: 'instant' })
     }
     const atMenu = history.state?.entranceMenu === true && (focus || navigationType === 'back_forward')
-    showEntrance(atMenu, changed, focus, atMenu ? null : params.get('exhibit'))
+    showEntrance(atMenu, changed, focus, atMenu ? undefined : params)
     return
   }
 

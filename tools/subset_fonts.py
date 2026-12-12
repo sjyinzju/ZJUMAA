@@ -12,8 +12,8 @@ parser.add_argument("font", nargs="?", default="C:/Windows/Fonts/NotoSerifSC-VF.
 args = parser.parse_args()
 sources = [root / path for path in (
     "index.html", "src/portal/routes.ts", "src/documents/about.ts", "src/exhibition/copy.ts",
+    "src/exhibition/navigation.ts",
 )]
-sources.extend((root / "src/exhibition/quiz").glob("*.ts"))
 text = "".join(source.read_text(encoding="utf-8") for source in sources)
 codepoints = set(range(32, 127)) | {ord(char) for char in text if ord(char) >= 127}
 out = root / "src/fonts"

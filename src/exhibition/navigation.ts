@@ -1,9 +1,10 @@
 import { icon } from '../workbench/icons'
 import { button, el } from '../workbench/ui'
 import { pageHref } from '../portal/routes'
-import { entranceMenuStop, exhibitStop, hallStart, quizEntrance, range, stations } from './route'
+import { halls, type Hall } from './copy'
+import { choiceEnd, choiceStart, entranceMenuStop, entryButtonStop, exhibitStop, hallArrival, hallStart, range, stations } from './route'
 
-export function tourNavigation(root: HTMLElement, visit: (position: number) => void, magnify: () => void, setScale: (value:number) => void) {
+export function tourNavigation(root: HTMLElement, visit: (position: number, hall?: Hall) => void, magnify: () => void, setScale: (value:number) => void) {
   let current = -1, beforeFirst = false
   const bar = el('nav','tour-nav')
   bar.hidden = true
@@ -20,30 +21,57 @@ export function tourNavigation(root: HTMLElement, visit: (position: number) => v
   menu.title = '展品目录'
   menu.append(index,title,icon('chevron'))
 
-  function jump(i: number) {
+  function go(position: number, params = new URLSearchParams(), hall?: Hall) {
     list.hidePopover()
-    const station = stations[i]
-    const params = new URLSearchParams()
-    if (station) params.set('exhibit',station.file)
     if (root.classList.contains('twilight')) params.set('light','dusk')
-    history.replaceState({ entranceMenu:i < 0 },'',pageHref('',params))
-    if (i < 0) visit(entranceMenuStop)
-    else if (!station) visit(1)
-    else visit(exhibitStop(station))
+    history.replaceState({ entranceMenu:position === entranceMenuStop },'',pageHref('',params))
+    visit(position,hall)
   }
-  const number = (i: number) => String(i+1).padStart(2,'0')
-  const entries = stations.map(({name},i) => {
+  function jump(i: number) {
+    const s = stations[i]
+    go(exhibitStop(s),new URLSearchParams({ exhibit:s.file }),s.hall)
+  }
+  function choose(id: Hall) {
+    go(hallArrival,new URLSearchParams({ hall:String(id) }),id)
+  }
+  const foyer = () => go(entryButtonStop,new URLSearchParams({ hall:'foyer' }))
+  const home = () => go(entranceMenuStop)
+  const choices = el('nav','hall-choices')
+  choices.setAttribute('aria-label','选择展厅')
+  choices.hidden = true
+  const number = (n: number) => String(n).padStart(2,'0')
+  const entries = stations.map(({name,number:n},i) => {
     const entry = button(name,() => jump(i),'tour-entry')
-    entry.prepend(el('span','',number(i)))
+    entry.prepend(el('span','',number(n)))
     return entry
   })
-  const home = button('回到正门',() => jump(-1),'tour-entry')
-  home.prepend(icon('museum'))
-  list.append(home,...entries,button('馆中问答',() => jump(stations.length),'tour-entry'))
-  const prev = button('',() => jump(current-1),'tour-prev')
-  const next = button('',() => jump(beforeFirst ? 0 : current+1),'tour-next')
+  const entrance = button('回到正门',home,'tour-entry')
+  entrance.prepend(icon('museum'))
+  const junction = button('返回门厅选展',foyer,'tour-entry')
+  junction.prepend(icon('arrow'))
+  list.append(entrance,junction)
+  for (const { id,label,title } of halls) {
+    const sign = button('',() => choose(id),'hall-sign')
+    const caption = el('span')
+    caption.append(el('small','',label),el('strong','',title))
+    sign.append(icon('arrow'),caption)
+    choices.append(sign)
+    list.append(button(label + ' · ' + title,() => choose(id),'tour-entry tour-heading'),
+      ...entries.filter((_,i) => stations[i].hall === id))
+  }
+  const prev = button('',() => {
+    if (beforeFirst) home()
+    else if (stations[current].number === 1) foyer()
+    else jump(current-1)
+  },'tour-prev')
+  const last = () => stations[current+1]?.hall !== stations[current].hall
+  const next = button('',() => {
+    if (beforeFirst) jump(current)
+    else if (last()) foyer()
+    else jump(current+1)
+  },'tour-next')
   prev.append(icon('arrow'))
-  const start = el('span','','鉴赏')
+  const start = el('span')
   next.append(start,icon('arrow'))
   const zoom = button('细看',magnify,'tour-zoom')
   zoom.prepend(icon('search'))
@@ -56,10 +84,12 @@ export function tourNavigation(root: HTMLElement, visit: (position: number) => v
   scale.oninput = () => setScale(scale.valueAsNumber)
   lens.append(el('span','','移光细看'),scale,amount)
   bar.append(menu,prev,next,zoom,progressLine)
-  root.append(bar,list,lens)
+  root.append(choices,bar,list,lens)
 
   function render(progress: number, i: number, focused: boolean, enlarged: boolean, zoomFactor: number) {
-    const visible = progress > hallStart && progress < quizEntrance
+    const visible = progress > hallStart
+    const choosing = progress >= choiceStart && progress <= choiceEnd
+    if (choices.hidden === choosing) choices.hidden = !choosing
     const showLens = visible && enlarged && focused
     if (lens.hidden === showLens) lens.hidden = !showLens
     if (showLens && amount.value !== zoomFactor.toFixed(2)+'×') {
@@ -71,20 +101,21 @@ export function tourNavigation(root: HTMLElement, visit: (position: number) => v
       if (!visible) list.hidePopover()
     }
     if (!visible) return
-    const fraction = range(progress,hallStart,quizEntrance)
+    const fraction = range(progress,hallStart,1)
     progressLine.style.transform = 'scaleX(' + fraction + ')'
-    const atDoor = progress < stations[0].start
+    const atDoor = progress < hallArrival - .0001
     if (i !== current || beforeFirst !== atDoor) {
       beforeFirst = atDoor
-      start.hidden = !atDoor
       entries[current]?.removeAttribute('aria-current')
       current = i
+      start.hidden = !atDoor && !last()
+      start.textContent = atDoor ? '鉴赏' : '换厅'
       if (!atDoor) entries[i].setAttribute('aria-current','step')
-      index.textContent = atDoor ? '序' : number(i)
+      index.textContent = atDoor ? '序' : number(stations[i].number)
       title.textContent = atDoor ? '展品目录' : stations[i].name
       menu.setAttribute('aria-label',atDoor ? '展品目录' : '展品目录 · ' + stations[i].name)
-      prev.title = i === 0 ? '回到正门' : '上一件'
-      next.title = atDoor ? '鉴赏第一件' : i === stations.length - 1 ? '馆中问答' : '下一件'
+      prev.title = atDoor ? '回到正门' : stations[i].number === 1 ? '返回门厅选展' : '上一件'
+      next.title = atDoor ? '鉴赏第一件' : last() ? '返回门厅选展' : '下一件'
       prev.setAttribute('aria-label',prev.title)
       next.setAttribute('aria-label',next.title)
     }

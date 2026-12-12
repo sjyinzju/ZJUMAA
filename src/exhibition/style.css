@@ -20,7 +20,7 @@
   height: 100%;
   touch-action: pan-y;
 }
-#exhibition.leaving :is(#portal-hero, #entrance-menu, #arrival, .retry-load, .twilight-switch) {
+#exhibition.leaving :is(#portal-hero, #entrance-menu, #arrival, .retry-load, .twilight-switch, .hall-choices, .tour-nav, .tour-lens) {
   visibility: hidden;
 }
 #exhibition.twilight {
@@ -78,6 +78,52 @@
 }
 .grab.turning {
   cursor: grabbing;
+}
+.hall-choices:not([hidden]) {
+  position: fixed;
+  top: 51%;
+  left: 48%;
+  transform: translate(-50%, -50%);
+  width: min(91vw, max(33vw + 11rem, 23rem));
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.hall-sign {
+  display: flex;
+  align-items: center;
+  gap: clamp(.45rem, 1.05vw, 1.25rem);
+  padding: .78rem 1.12rem .86rem;
+  color: #fff8e7;
+  background: linear-gradient(112deg, #102521ee, #1c302bd9);
+  border: 1px solid #ecd09991;
+  border-radius: .75rem;
+  box-shadow: 0 6px 24px #130e0933, inset 0 0 0 3px #13282088;
+  font-family: var(--museum-serif);
+  text-align: start;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(9px);
+}
+.hall-sign:last-child { flex-direction: row-reverse; text-align: end; }
+.hall-sign:first-child svg { rotate: 180deg; }
+.hall-sign svg { width: 1.9rem; height: 1.9rem; color: #f3d398; }
+.hall-sign small { display: block; font-size: .77rem; letter-spacing: .28em; color: #e5c58d; }
+.hall-sign strong { display: block; margin-top: .14rem; font-size: clamp(1.12rem,1.48vw,1.6rem); letter-spacing: .08em; }
+.hall-sign:is(:hover,:focus-visible) { border-color: #ffe0a9; background: #25463c; }
+.hall-sign:focus-visible { outline: 2px solid #ffefc8; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .hall-sign { transition: background .3s, border-color .3s, translate .3s; animation: hall-in .56s cubic-bezier(.2,.75,.2,1); }
+  .hall-sign:hover { translate: 0 -.24rem; }
+  .hall-sign svg { animation: point-way 2.8s ease-in-out infinite; }
+  @keyframes hall-in { from { opacity: 0; translate: 0 .8rem; } }
+  @keyframes point-way { 50% { transform: translateX(.32rem); } }
+}
+@media (max-width: 700px) {
+  .hall-choices:not([hidden]) { width: 94vw; left: 50%; }
+  .hall-sign { padding: .6rem .76rem; gap: .48rem; }
+  .hall-sign svg { width: 1.32rem; height: 1.32rem; }
+  .hall-sign strong { font-size: 1rem; }
 }
 .tour-nav, .tour-list, .tour-lens {
   position: fixed;
@@ -149,7 +195,7 @@
 .tour-next:has(span:not([hidden])) { padding-inline-end: .7rem; }
 .tour-nav .tour-zoom { padding-inline: .7rem; font-size: .85rem; }
 .tour-entry { justify-content: flex-start; width: 100%; padding-inline: 1.1rem; gap: 1rem; }
-.tour-entry:first-child { border-bottom: 1px solid #dfce9f35; }
+.tour-heading { color: #e3ca91; border-top: 1px solid #dfce9f35; margin-block-start: .45rem; font-weight: 700; }
 .tour-index, .tour-entry :is(span,svg), .tour-zoom svg {
   color: #e3ca91;
   font: 500 .82rem/1 system-ui,sans-serif;

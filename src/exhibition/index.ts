@@ -9,14 +9,13 @@ import {
   WebGLRenderer,
 } from 'three'
 import { Compositor } from './compositor'
-import { exhibits } from './copy'
+import type { Hall } from './copy'
 import { PageDissolve } from './dissolve'
 import { Lettering } from './lettering'
-import { cameraAt, clamp, ease, entranceMenuStop, entranceTime, entryButtonStop, exhibitStop, hallStart, quizEntrance, range, routeScreens, stackedView, stations } from './route'
+import { branchStart, cameraAt, choiceEnd, clamp, ease, entranceMenuStop, entranceTime, entryButtonStop, exhibitStop, hallArrival, hallStart, stationAt, range, routeScreens, stackedView, stations } from './route'
 import { makeWorld } from './world'
 import { preparePool } from './pool'
 import { idle } from './idle'
-import { connectQuiz } from './quiz'
 import { tourNavigation } from './navigation'
 
 export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMenu: HTMLElement) {
@@ -26,10 +25,8 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   const arrival = root.querySelector<HTMLPictureElement>('#arrival')!
   const arrivalImage = arrival.querySelector('img')!
   const enter = root.querySelector<HTMLButtonElement>('#enter')!
-  const enterQuiz = root.querySelector<HTMLButtonElement>('#enter-quiz')!
-  connectQuiz(enterQuiz)
   const reader = root.querySelector<HTMLElement>('#reading')!
-  for (const { name, text } of exhibits) {
+  for (const { name, text } of stations) {
     const heading = document.createElement('h2')
     heading.textContent = name
     const p = document.createElement('p')
@@ -107,7 +104,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     cacheRevision = -1,
     cacheShadow = false
   let museumReady = false
-  let initialStation: typeof stations[number] | undefined
+  let hall: Hall = 1
   let loadFailed = false
   let closeupsWarmed = false
   let lastPrefetch = ''
@@ -134,10 +131,12 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   window.addEventListener('keydown',e => {
     if (enlarged && e.key === 'Escape' && !root.hidden) magnify()
   })
-  const navigation = tourNavigation(root, (position) => {
+  const navigation = tourNavigation(root, (position, requested = hall) => {
+    const sameRoute = requested === hall || p <= choiceEnd
+    hall = requested
     // Adjacent stops travel through the gallery. Skip intervening spins when
     // jumping several chapters, without loading each high-resolution object.
-    if (Math.abs(stationAt(position) - stationAt(p)) <= 1) {
+    if (sameRoute && Math.abs(stationAt(position,hall) - stationAt(p,hall)) <= 1) {
       scrollToStage(position)
       return
     }
@@ -149,8 +148,8 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   }, magnify, value => { zoomFactor = value; wake() })
   grab.addEventListener('dblclick',magnify)
   canvas.addEventListener('click', event => {
-    if (!museumReady || active !== -1 || travel || p < hallStart || p >= quizEntrance) return
-    const i = stationAt(p)
+    if (!museumReady || active !== -1 || travel || p < hallArrival - .01) return
+    const i = stationAt(p,hall)
     const a = world.assets[i]
     center.copy(a.home).project(camera)
     const dx = event.clientX - (center.x+1)*w/2, dy = event.clientY - (1-center.y)*h/2
@@ -163,7 +162,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     .then(() => {
       updatePool = preparePool(canvas, world.scene, camera)
       museumReady = true
-      if (initialStation) p = target = exhibitStop(initialStation)
+      p = target
       wake()
     })
     .catch((error) => {
@@ -290,10 +289,11 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
       if (Math.abs(p - target) < 0.000012) p = target
     }
-    const next = stationAt(p)
-    const destination = stationAt(target)
+    if (!travel && p <= branchStart && target <= branchStart) hall = 1
+    const next = stationAt(p,hall)
+    const destination = stationAt(target,hall)
     const prefetch = `${next}/${destination}/${direction}`
-    if (museumReady && !exit && target >= hallStart && prefetch !== lastPrefetch) {
+    if (museumReady && !exit && target >= branchStart && prefetch !== lastPrefetch) {
       lastPrefetch = prefetch
       world.preload(next, destination, direction)
       if (!closeupsWarmed) {
@@ -305,22 +305,8 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
         })
       }
     }
-    cameraAt(p, eye, aim)
+    cameraAt(p, eye, aim, hall)
     const entry = entranceTime(p)
-    if (museumReady) {
-      phase = media.matches ? dusk : MathUtils.clamp(dusk,phase - dt / 1.65,phase + dt / 1.65)
-      const light = ease(phase)
-      const approach = next ? range(p,stations[next-1].end,stations[next].start) : range(entry,.235,.28)
-      const lastBay = next > 0 && approach < .5
-      world.setTime(light,entry,lastBay ? next-1 : next,ease(next ? Math.abs(approach*2-1) : approach))
-      view.dusk.value = light
-      if (root.classList.contains('twilight') !== (phase >= .5)) {
-        root.classList.toggle('twilight',phase >= .5)
-        text.refresh(hero)
-        text.refresh(entranceMenu)
-      }
-      if (twilight.hidden !== (entry > .19)) twilight.hidden = entry > .19
-    }
     if (w / h < 0.95 && entry < 0.24) {
       const atDoor = ease(range(entry, 0.035, 0.075)) * (1 - ease(range(entry, 0.18, 0.24)))
       eye.z += 4 * atDoor
@@ -336,7 +322,22 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     camera.position.copy(eye)
     camera.lookAt(aim)
     camera.updateMatrixWorld()
-    const index = stations.findIndex((s) => p > s.start && p < s.end)
+    if (museumReady) {
+      phase = media.matches ? dusk : MathUtils.clamp(dusk,phase - dt / 1.65,phase + dt / 1.65)
+      const light = ease(phase)
+      const first = stations[next].number === 1
+      const approach = range(p,first ? branchStart : stations[next-1].end,stations[next].start)
+      const lastBay = !first && approach < .5
+      world.setTime(light,entry,lastBay ? next-1 : next,ease(first ? approach : Math.abs(approach*2-1)))
+      view.dusk.value = light
+      if (root.classList.contains('twilight') !== (phase >= .5)) {
+        root.classList.toggle('twilight',phase >= .5)
+        text.refresh(hero)
+        text.refresh(entranceMenu)
+      }
+      if (twilight.hidden !== (entry > .19)) twilight.hidden = entry > .19
+    }
+    const index = p > stations[next].start && p < stations[next].end ? next : -1
     const station = stations[index]
     const painting = station?.kind === 'painting'
     const local = station ? range(p, station.start, station.end) : 0
@@ -483,8 +484,6 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       enter.focus({ preventScroll: true })
       focusEntry = false
     }
-    const showQuiz = museumReady && p >= quizEntrance
-    if (enterQuiz.hidden === showQuiz) enterQuiz.hidden = !showQuiz
     if (museumReady && arrival.isConnected) arrival.remove()
     if (exit) {
       if (!menuInk && menuOpacity > 0 && !text.render(entranceMenu, 1, 0, menuOpacity)) {
@@ -500,20 +499,16 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if ((museumReady && (travel || phase !== dusk || p !== target)) || waterMoving || magnification !== level || relighting) wake()
   }
 
-  function stationAt(progress: number) {
-    const index = stations.findIndex(s => progress <= s.end)
-    return index < 0 ? stations.length - 1 : index
-  }
-
   function scrollToStage(progress: number, instant = false) {
     travel = undefined
     if (!instant && !media.matches && museumReady && p !== progress) {
-      const enterHall = progress === entryButtonStop
+      const enterHall = progress === entryButtonStop && p < entryButtonStop
       const climb = progress === entranceMenuStop && p < entranceMenuStop
       // Skip only the still part of the menu. The ink dissolves before the
       // doors open, and adjacent works keep their full lift and return arcs.
       const from = enterHall ? Math.max(p,entranceMenuStop*1.19) : p
-      const duration = enterHall ? 3480 : climb ? 2280 :
+      const crossing = Math.min(p,progress) <= choiceEnd && Math.max(p,progress) >= hallArrival
+      const duration = enterHall ? 3480 : climb ? 2280 : crossing ? (hall === 4 ? 5800 : 4700) :
         MathUtils.clamp(Math.abs(progress - from) * routeScreens * 635,950,3200)
       travel = {from, to:progress, start:performance.now(), duration}
       direction = Math.sign(progress - p)
@@ -527,10 +522,9 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   root.addEventListener('wheel', (event) => {
     if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY) return
     if (event.target instanceof Element && event.target.closest('dialog, .tour-list')) return
-    // Keep scrollY as the single timeline. Limit a large wheel impulse to half
-    // the shortest lift, without changing touch travel or chapter navigation.
+    // Limit a single wheel impulse without changing touch or chapter navigation.
     const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? h : 1
-    const distance = MathUtils.clamp(event.deltaY * unit * .75, -.35 * h, .35 * h)
+    const distance = MathUtils.clamp(event.deltaY * unit * .56, -.26 * h, .26 * h)
     travel = undefined
     event.preventDefault()
     window.scrollBy({top:distance,behavior:'instant'})
@@ -577,13 +571,17 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     refreshMenu() {
       text.refresh(entranceMenu)
     },
-    resume(atMenu = false, exhibit?: string | null) {
+    resume(atMenu = false, params?: URLSearchParams) {
       if (root.hidden) return
       root.classList.remove('leaving')
       requestedResize = true
       focusEntry = false
-      initialStation = stations.find(s => s.file === exhibit)
-      p = target = initialStation ? exhibitStop(initialStation) : atMenu ? entranceMenuStop : 0
+      const exhibit = params?.get('exhibit')
+      const initial = stations.find(s => s.file === exhibit)
+      const route = params?.get('hall')
+      hall = initial?.hall ?? (route === '4' ? 4 : 1)
+      p = target = initial ? exhibitStop(initial) : atMenu ? entranceMenuStop :
+        route === 'foyer' ? entryButtonStop : route === '1' || route === '4' ? hallArrival : 0
       scrollToStage(target, true)
       setOverlay(hero, Number(!loadFailed && (!atMenu || !museumReady)))
       setOverlay(entranceMenu, Number(loadFailed || (atMenu && museumReady)))
