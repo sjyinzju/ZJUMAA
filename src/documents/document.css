@@ -1,8 +1,8 @@
 .museum-document {
-  --document-ink: #282620;
-  --document-muted: #61594f;
-  --document-accent: #843f2e;
-  --document-line: #d9d1c3;
+  --document-ink: var(--work-ink);
+  --document-muted: var(--work-muted);
+  --document-accent: var(--work-accent);
+  --document-line: var(--work-line);
   display: flex;
   align-items: flex-start;
   gap: clamp(1rem, 2.5vw, 3rem);
@@ -10,7 +10,7 @@
   margin-inline: auto;
   padding: clamp(1rem, 3vw, 2.5rem) clamp(1rem, 4vw, 4rem) 5rem;
   color: var(--document-ink);
-  font-family: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
+  font-family: var(--work-sans);
 }
 
 .document-library {
@@ -43,7 +43,8 @@
   block-size: clamp(15rem, 26vw, 22rem);
   object-fit: cover;
   object-position: center 83%;
-  background: #e2dcd0;
+  border-radius: var(--work-radius);
+  background: var(--work-wash);
 }
 
 .document-layout {
@@ -141,7 +142,8 @@
   display: block;
   inline-size: 100%;
   block-size: auto;
-  background: #e2dcd0;
+  border-radius: var(--work-radius);
+  background: var(--work-wash);
 }
 
 .document-article figcaption {

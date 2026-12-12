@@ -1,18 +1,43 @@
-import '../workbench/workbench.css'
-import { pageHref } from './routes'
+import { api } from '../workbench/api'
+import { museumCover } from '../workbench/cover'
+import { icon } from '../workbench/icons'
 import { el, link, page } from '../workbench/ui'
+import shows from './current-exhibitions.json'
+import { pageHref } from './routes'
+import './exhibitions.css'
 
-export function renderExhibitions(items: { title: string; summary: string }[]) {
+export function renderExhibitions(signal: AbortSignal) {
   const frame = page('展览信息')
-  const featured = el('section','work-card')
-  featured.append(el('h2','','线上数字展览'),el('p','work-prose','从馆前走进长廊，驻足欣赏青铜器、碑刻和书画。'),
-    link('进入数字博物馆',pageHref(),'work-button work-primary'))
-  frame.append(featured)
-  for (const item of items) {
-    const card = el('article','work-card')
-    card.append(el('h2','',item.title),el('p','work-prose',item.summary))
-    frame.append(card)
+  frame.classList.add('museum-shows')
+  const enter = link('进入数字博物馆',pageHref(),'work-button work-primary')
+  enter.prepend(icon('museum'))
+  enter.append(icon('arrow'))
+  frame.querySelector('header')!.append(enter)
+
+  for (const show of shows) {
+    const [name, subtitle] = show.title.split(/(?:：|——)(.+)/)
+    const { cover, body, title } = museumCover(name,show.venue,import.meta.env.BASE_URL + show.image)
+    const date = el('span','show-date',show.date)
+    title.before(date)
+    if (subtitle) title.append(el('span','',subtitle))
+    const details = link('查看展览',show.href,'work-cover-link')
+    details.setAttribute('aria-label','查看展览 · ' + show.title)
+    details.append(icon('arrow'))
+    body.append(details)
+    frame.append(cover)
   }
-  frame.append(link('查看馆方展览资讯','https://zjumaa.zju.edu.cn/','work-text-link'))
+  const official = link('馆方当前展览','https://zjumaa.zju.edu.cn/dqzl/list.htm','work-text-link')
+  official.append(icon('arrow'))
+  frame.append(official)
+
+  // Additional announcements are independent of the public catalogue.
+  void api<{ title: string; summary: string }[]>('public/exhibition',{ signal }).then(items => {
+    for (const item of items) {
+      if (shows.some(show => show.title === item.title)) continue
+      const card = el('article','work-card')
+      card.append(el('h2','',item.title),el('p','work-prose',item.summary))
+      official.before(card)
+    }
+  }).catch(() => {})
   return frame
 }

@@ -138,35 +138,6 @@ button, a {
 #portal-hero[inert] #approach, #entrance-menu[inert] #portal-nav * {
   pointer-events: none;
 }
-.site-bar:not([hidden]) {
-  position: sticky;
-  top: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--site-bar-height);
-  padding-inline: clamp(1.2rem, 5vw, 5rem);
-  border-bottom: 1px solid #ded8ca;
-  background: var(--museum-paper);
-}
-.site-home {
-  display: inline-flex;
-  align-items: center;
-  gap: .65rem;
-  min-height: 2.75rem;
-  color: var(--museum-ink);
-  font-size: .95rem;
-  text-decoration: none;
-}
-.site-home:hover, .site-home span, .site-mark {
-  color: var(--museum-accent);
-}
-.site-mark {
-  font-size: .88rem;
-  font-weight: 700;
-  letter-spacing: .2em;
-}
 .work-in,
 .work-dialog[open] {
   animation: surface-in 220ms cubic-bezier(.2, .65, .3, 1) both;

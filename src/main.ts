@@ -1,4 +1,5 @@
 import './portal/style.css'
+import './workbench/workbench.css'
 import './exhibition/style.css'
 import { renderAbout, showAboutSection } from './documents/about'
 import { currentHref, pageHref, pagesFor, readRoute } from './portal/routes'
@@ -15,7 +16,7 @@ const workspaceNav = document.querySelector<HTMLElement>('#workspace-nav')!
 const workspaceRail = document.querySelector<HTMLElement>('.work-rail')!
 const workspaceBar = document.querySelector<HTMLElement>('.work-bar')!
 const workspaceSkip = document.querySelector<HTMLButtonElement>('.work-skip')!
-const publicBar = document.querySelector<HTMLElement>('.public-bar')!
+const sectionName = workspaceBar.querySelector<HTMLElement>('.work-location span')!
 const workspaceIdentity = document.querySelector<HTMLElement>('#workspace-identity')!
 const workspaceLocation = document.querySelector<HTMLElement>('#workspace-location')!
 const content = document.querySelector<HTMLElement>('#page-body')!
@@ -62,13 +63,10 @@ function renderEntranceMenu() {
 
 function renderWorkspaceNav(id: string) {
   const workPage = Boolean(id) && id !== 'about' && id !== 'exhibitions'
-  workspaceBar.hidden = !workPage
-  workspaceSkip.hidden = !workPage
-  publicBar.hidden = workPage
+  sectionName.textContent = workPage ? '艺博馆工作台' : 'ZJUMAA'
   workspaceRail.hidden = !workPage || !account
-  sitePage.classList.toggle('work-site',workPage)
   sitePage.classList.toggle('has-workspace-nav',!workspaceRail.hidden)
-  workspaceLocation.textContent = workPage ? readRoute()?.page?.title ?? '' : ''
+  workspaceLocation.textContent = readRoute()?.page?.title ?? ''
 
   if (displayedAccount === account && displayedName === (account?.name ?? '')) {
     for (const entry of workspaceNav.querySelectorAll('a')) {
@@ -195,7 +193,7 @@ async function showLocation(focus = false, smooth = false) {
   const nextPage = page?.id ?? ''
   const changed = currentPage !== nextPage
   const fromExhibition = currentPage === ''
-  const wasWorkspace = sitePage.classList.contains('work-site')
+  const wasWorkspace = sitePage.classList.contains('has-workspace-nav')
   currentPage = nextPage
   routeRequest?.abort()
   content.inert = false
@@ -206,7 +204,7 @@ async function showLocation(focus = false, smooth = false) {
     sitePage.hidden = !page
     document.documentElement.classList.toggle('exhibition-open', !page)
     renderWorkspaceNav(nextPage)
-    if (wasWorkspace !== sitePage.classList.contains('work-site')) content.replaceChildren()
+    if (wasWorkspace !== sitePage.classList.contains('has-workspace-nav')) content.replaceChildren()
   }
 
   if (!page) {
@@ -242,11 +240,9 @@ async function showLocation(focus = false, smooth = false) {
   try {
     let view: HTMLElement
     if (page.id === 'exhibitions') {
-      const [{ renderExhibitions }, items] = await Promise.all([
-        import('./portal/exhibitions'),
-        api<{ title: string; summary: string }[]>('public/exhibition', { signal }).catch(() => []),
-      ])
-      view = renderExhibitions(items)
+      const { renderExhibitions } = await import('./portal/exhibitions')
+      if (signal.aborted) return
+      view = renderExhibitions(signal)
     } else {
       const [{ workspace }] = await Promise.all([import('./workbench'), session])
       if (signal.aborted) return

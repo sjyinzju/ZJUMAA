@@ -1,4 +1,3 @@
-import './workbench.css'
 import { pageHref, type SiteRoute } from '../portal/routes'
 import type { WorkbenchContext } from './api'
 import { el, link, page } from './ui'

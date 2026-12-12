@@ -1,0 +1,36 @@
+.museum-shows .work-cover {
+  min-block-size: clamp(15rem, 21vw, 18.75rem);
+  margin-block-end: 1.2rem;
+}
+.museum-shows .work-cover-body { padding-block: 1.8rem; }
+.museum-shows .work-cover-body h2 {
+  margin-block: .8rem .35rem;
+  font-size: clamp(2rem, 3.4vw, 3.1rem);
+  letter-spacing: .04em;
+  text-wrap: balance;
+}
+.museum-shows h2 span {
+  display: block;
+  margin-block-start: .5rem;
+  color: #eef1e7;
+  font-size: clamp(.95rem, 1.35vw, 1.18rem);
+  line-height: 1.55;
+  letter-spacing: .04em;
+}
+.show-date { margin-inline-start: .9rem; color: #e0d9bd; font-size: .84rem; }
+.museum-shows .work-cover-art::after {
+  background: linear-gradient(90deg, var(--work-rail), #142f2ac9 12%, transparent 58%);
+}
+.museum-shows .work-cover-link::after { content: ''; position: absolute; inset: 0; }
+.museum-shows .work-cover:has(:focus-visible) { outline: 3px solid var(--work-accent); outline-offset: 3px; }
+.museum-shows > .work-text-link { display: flex; align-items: center; gap: .4rem; width: fit-content; margin-inline-start: auto; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .museum-shows .work-cover-art img { transition: scale 850ms var(--work-ease); }
+  .museum-shows .work-cover:hover img { scale: 1.045; }
+}
+@media (max-width: 760px) {
+  .museum-shows .work-cover-art { position: relative; inset: auto; aspect-ratio: 2.85; }
+  .museum-shows .work-cover-art::after { background: linear-gradient(0deg, var(--work-rail), transparent 33%); }
+  .museum-shows .work-cover-body { padding: .7rem 1.3rem 1.45rem; max-inline-size: 100%; }
+  .museum-shows .work-heading { align-items: center; }
+}

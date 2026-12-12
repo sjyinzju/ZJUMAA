@@ -2,6 +2,8 @@ name: Publish museum to Pages
 on:
   push:
     branches: [main]
+  schedule:
+    - cron: '25 23 * * *' # 07:25 in Hangzhou
   workflow_dispatch:
 
 permissions:
@@ -15,6 +17,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      built: ${{ steps.site.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,17 +27,31 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run build -- --base=/ZJUMAA/
+      - name: Refresh current exhibitions
+        id: exhibitions
+        continue-on-error: ${{ github.event_name != 'schedule' }}
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 tools/sync_exhibitions.py
+      - name: Build museum
+        id: site
+        if: github.event_name != 'schedule' || steps.exhibitions.outputs.publish == 'true'
+        run: |
+          npm ci
+          npm run build -- --base=/ZJUMAA/
+          cp src/portal/current-exhibitions.json dist/exhibitions/current.json
         env:
           VITE_API_URL: ${{ vars.ZJUMAA_WORKBENCH_URL || 'https://104-218-100-99.sslip.io/' }}
       - uses: actions/configure-pages@v6
+        if: steps.site.outcome == 'success'
       - uses: actions/upload-pages-artifact@v5
+        if: steps.site.outcome == 'success'
         with:
           path: dist
 
   publish:
     needs: build
+    if: needs.build.outputs.built == 'success'
     runs-on: ubuntu-latest
     permissions:
       pages: write
