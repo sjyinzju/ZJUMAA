@@ -43,22 +43,34 @@ def masonry():
         while x < w:
             length = rng.choice([144,216,288,360])
             k = rng.choice([-8,-4,-2,0,3,6,10])
-            rgb = (165+k,158+k,147+k)
+            rgb = (149+k,149+k,144+k)
             draw.rectangle((x,y,x+length-1,y+31), fill=rgb)
             draw.line((x,y,x+length-1,y),fill=(103+k,102+k,95+k), width=2)
             draw.line((x,y+2,x+length-1,y+2),fill=(167+k,164+k,155+k))
             draw.line((x,y+1,x,y+31),fill=(126+k,123+k,116+k))
             x += length
-    texture = np.asarray(img,dtype=float)+(aggregate((w,h))+noise((h,w),4)*2.6)[:,:,None]
+    grain=aggregate((w,h))+noise((h,w),4)*2.6
+    texture = np.asarray(img,dtype=float)+grain[:,:,None]
     save_rgb("masonry.jpg",texture)
+    # Recess the bed and head joints; the trowelled aggregate catches grazing light.
+    height=np.asarray(img.convert("L"),dtype=float)+grain*.35
+    dy,dx=np.gradient(height)
+    normals=np.stack((-dx,dy,np.full_like(dx,38)),axis=-1)
+    normals/=np.linalg.norm(normals,axis=-1,keepdims=True)
+    normal=(normals+1)*127.5
+    save_rgb("masonry-normal.jpg",normal)
     # Interior indirect light: cooler in the reveals and under the roof.
     w,h=1152,768
     base=np.tile(texture,(2,2,1))[:h,:w,:]
+    save_rgb("hall-normal.jpg",np.tile(normal,(2,1,1))[:h])
     yy,xx=np.indices((h,w))
     u=xx/96
     height=(h-yy)/96
-    shadow=1-.18*np.exp(-height*.96)-.17*np.exp(-np.abs(height-6.15)*1.3)
-    inside=base*shadow[:,:,None]*[.88,.87,.84]
+    shadow=1-.33*np.exp(-height*1.65)-.30*np.exp(-np.abs(height-6.05)*1.1)
+    inside=base*shadow[:,:,None]*[.79,.77,.74]
+    # Elliptic pools of light below the recessed wall washers.
+    wash=np.exp(-((u%3-1.5)/(1.75-.19*height))**2-((height-3.3)/1.8)**2)
+    inside+=wash[:,:,None]*[29,22,13]
     save_rgb("inner-wall.jpg",inside)
     def edge(t):
         a=np.clip(t,0,1)
@@ -68,7 +80,7 @@ def masonry():
     for level in [3.65,4.8]:
         beam*=.32+.68*edge(np.abs(height-level)*8)
     beam*=edge((height-1.5)*1.9)*edge((6.1-height)*2.1)
-    save_rgb("sunlit-wall.jpg",inside+beam[:,:,None]*[61,43,15])
+    save_rgb("sunlit-wall.jpg",inside+beam[:,:,None]*[98,59,18])
 
 
 def floor():
@@ -82,7 +94,7 @@ def floor():
     local=tile[(yp//32).astype(int),(xp//48).astype(int)]
     joint=(np.minimum(xp%48,48-xp%48)<.75)|(np.minimum(yp%32,32-yp%32)<.75)
     base=local+noise((n,n),21)*2.0-joint*12
-    rgb=np.stack([111+base,109+base,102+base],axis=-1)
+    rgb=np.stack([80+base,80+base,77+base],axis=-1)
     def edge(v):
         t=np.clip(v,0,1)
         return t*t*(3-2*t)
@@ -96,10 +108,41 @@ def floor():
     court=apertures(z+2, x+5.1, 2.9)*edge((-z-27)*2)*edge((36+z)*2)
     north=apertures(x, -z-35.5, 3.1)*edge((x+12)*1.3)*edge((3-x)*1.3)
     sun=np.maximum(np.maximum(south,court),north)
-    rgb+=sun[:,:,None]*np.array([64,48,24])
+    rgb+=sun[:,:,None]*np.array([78,53,25])
     # Faint, broad reflections under the main windows.
-    glow=np.exp(-np.abs(z+3.4)*.32)*5 + np.exp(-np.abs(z+31)*.35)*4
-    rgb+=glow[:,:,None]*np.array([1,.85,.59])
+    glow=np.exp(-np.abs(z+3.4)*.32)*13 + np.exp(-np.abs(z+31)*.35)*9
+    # Polished stone at the windows and the edges of the two inner passages.
+    glow+=np.exp(-np.abs(z+5)*.43)*(1+np.cos((x-1)*2*np.pi/3))*10
+    for center,half,near,far in [(0,4.15,-11.45,-28.45),(-4.73,7,-35.15,-57.7)]:
+        edge_distance=np.abs(x-center)-half
+        strip=edge((near-z)*2)*edge((z-far)*2)
+        glow+=strip*(16*np.exp(-((edge_distance+1.3)/.72)**2)*(1+.45*np.cos(2*np.pi*z/3))
+                     -31*np.exp(-np.abs(edge_distance)*3.7))
+    glow-=27*np.exp(-np.abs(z+11.45)*4)*edge(np.abs(x)-4.15)
+    rgb+=glow[:,:,None]*np.array([1,.89,.69])
+    # A soft reflection of the south clerestory on honed stone. Project from
+    # the first viewing position, diffusing the image away from that point.
+    scale=7.08/np.maximum(.1,z+9.4)
+    pane=(x+.65)*scale-.65
+    height=(scale-1)*1.5
+    opening=edge((pane-4)*.5)*edge((47.5-pane)*.3)*edge((height-.05)*2)*edge((6.4-height)*.7)
+    pane=(pane-2)%3
+    frame=edge((np.minimum(pane,3-pane)-.07)*3)
+    shine=opening*(frame*edge(np.abs(height-3.7)*3)-.25)
+    rgb+=shine[:,:,None]*[33,40,46]
+    # Footings and benches occlude the skylight.
+    def contact(x0,x1,z0,z1,radius):
+        dx=np.maximum(np.maximum(x0-x,x-x1),0)
+        dz=np.maximum(np.maximum(z0-z,z-z1),0)
+        return np.exp(-(dx*dx+dz*dz)/(radius*radius))
+    shade=contact(4,48,-2.28,-1.7,.38)*.4
+    for a in [14.3,31.1]:
+        shade+=.34*contact(a,a+3.6,-10.69,-10.22,.32)
+        for i in [.36,3.0]:
+            shade+=.42*contact(a+i,a+i+.17,-10.71,-10.23,.085)
+    post=np.minimum((x-2)%3,3-(x-2)%3)
+    shade+=.36*np.exp(-(post**2+(z+2.29)**2)/.094)*edge(x-3)
+    rgb*=1-shade[:,:,None]
     save_rgb("floor.jpg",rgb)
 
 
@@ -162,7 +205,19 @@ def paving():
     cell=noise((4,4),15)[y//128,((x+(y//128)*64)%512)//128]
     seam=((y%128)==0)|(((x+(y//128)*64)%128)==0)
     base=aggregate((n,n))+noise((n,n),11)*3.5+cell*4-seam*25
-    save_rgb("paving.jpg",np.stack([157+base,159+base,155+base],axis=-1))
+    stone=np.stack([131+base,135+base,136+base],axis=-1)
+    save_rgb("paving.jpg",stone)
+    # Contact at the entrance and the shadow of the projecting canopy.
+    tile=Image.fromarray(np.clip(stone,0,255).astype('uint8')).resize((256,256))
+    paving=np.tile(np.asarray(tile),(4,6,1))
+    y,x=np.indices(paving.shape[:2],dtype=np.float32)
+    x=x/64-7
+    z=y/64-2
+    shade=.34*np.exp(-np.maximum(z,0)*.38)
+    shade+=.27*np.exp(-np.maximum(0,z-.2)*3)*np.clip(5.5-np.abs(x),0,1)
+    shade+=.26*np.exp(-((np.maximum(z-2.7,0)/1.3)**2+
+                        (np.maximum(np.abs(x-3)-7.7,0)/1.05)**2))
+    save_rgb("portico.jpg",paving*(1-shade[:,:,None]*[1,.96,.87]))
 
 
 def reflected_garden():
@@ -183,7 +238,7 @@ def signage():
     img=Image.new("RGBA",(1600,160))
     draw=ImageDraw.Draw(img)
     # Baked glyphs for the lettering physically mounted on the photographed portal.
-    family=TTFont(ROOT/"public/fonts/museum-regular.woff2")
+    family=TTFont(ROOT/"src/fonts/museum-regular.woff2")
     family.flavor=None
     buffer=BytesIO()
     family.save(buffer)

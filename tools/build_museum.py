@@ -29,7 +29,7 @@ class Museum:
         self.faces = defaultdict(list)
         self.section = "South entrance"
 
-    def mat(self, key, rgb, rough=.72, metal=0, alpha=1, tex=None, cut=False):
+    def mat(self, key, rgb, rough=.72, metal=0, alpha=1, tex=None, cut=False, normal=None):
         m=bpy.data.materials.new("Museum | "+key)
         m.use_nodes=True
         bs=next(n for n in m.node_tree.nodes if n.type=="BSDF_PRINCIPLED")
@@ -48,8 +48,18 @@ class Museum:
                 m.node_tree.links.new(node.outputs["Alpha"],bs.inputs["Alpha"])
                 m.surface_render_method='DITHERED'
                 m.alpha_threshold=.52
+        if normal:
+            node=m.node_tree.nodes.new("ShaderNodeTexImage")
+            node.image=bpy.data.images.load(str(SURFACES/normal),check_existing=True)
+            node.image.colorspace_settings.name='Non-Color'
+            if not node.image.packed_file:
+                node.image.pack()
+            bump=m.node_tree.nodes.new("ShaderNodeNormalMap")
+            bump.inputs["Strength"].default_value=.72
+            m.node_tree.links.new(node.outputs["Color"],bump.inputs["Color"])
+            m.node_tree.links.new(bump.outputs["Normal"],bs.inputs["Normal"])
         m.use_backface_culling=not (cut or alpha<1)
-        if alpha<1:
+        if alpha<1 or key=="Reflected courtyard":
             m.surface_render_method='BLENDED'
         self.materials[key]=m
 
@@ -61,6 +71,8 @@ class Museum:
                 uv=[(x/4,z/4) for x,y,z in pts]
                 if mat=="Interior stone":
                     uv=[((x+16)/64,(z+62)/64) for x,y,z in pts]
+                if mat=="Portico stone":
+                    uv=[((x+7)/24,(14-z)/16) for x,y,z in pts]
             else:
                 width,height=(12,8) if mat in {"Warm gallery stone","Hall masonry"} else (9,4)
                 uv=[((z if abs(n.x)>abs(n.z) else x)/width,y/height) for x,y,z in pts]
@@ -152,11 +164,12 @@ def pool_sculpture(m):
 
 def palette(m):
     for args in [
-        ("Precast masonry",(190,184,169),.86,0,1,"masonry.jpg"),
-        ("Warm gallery stone",(170,165,158),.82,0,1,"sunlit-wall.jpg"),
-        ("Hall masonry",(154,150,143),.82,0,1,"inner-wall.jpg"),
-        ("Interior stone",(130,127,119),.36,.07,1,"floor.jpg"),
+        ("Precast masonry",(190,184,169),.86,0,1,"masonry.jpg",False,"masonry-normal.jpg"),
+        ("Warm gallery stone",(170,165,158),.82,0,1,"sunlit-wall.jpg",False,"hall-normal.jpg"),
+        ("Hall masonry",(154,150,143),.82,0,1,"inner-wall.jpg",False,"hall-normal.jpg"),
+        ("Interior stone",(130,127,119),.46,.06,1,"floor.jpg"),
         ("Granite paving",(180,181,174),.79,0,1,"paving.jpg"),
+        ("Portico stone",(180,181,174),.79,0,1,"portico.jpg"),
         ("Maple leaves",(94,106,63),.92,0,1,"foliage.png",True),
         ("Garden planting",(72,88,52),.94,0,1,"garden.png",True),
         ("Pine needles",(82,99,53),.91,0,1,"needles.png",True),
@@ -168,8 +181,8 @@ def palette(m):
         ("Shadow metal",(44,48,46),.53,.28),
         ("Brushed alloy",(145,150,146),.32,.52),
         ("Canopy",(160,164,160),.56,.30),
-        ("Soffit",(105,103,96),.65,.15),
-        ("Pale ceiling",(137,131,117),.84),
+        ("Soffit",(112,114,110),.56,.16),
+        ("Pale ceiling",(95,93,88),.84),
         ("Oiled oak",(103,80,52),.65),
         ("Limestone trim",(211,205,190),.74),
         ("Oxide red",(137,61,46),.73),
@@ -186,14 +199,29 @@ def palette(m):
         m.mat(*args)
     bs=next(n for n in m.materials["Lamp"].node_tree.nodes if n.type=="BSDF_PRINCIPLED")
     bs.inputs["Emission Color"].default_value=(1,.83,.54,1)
-    bs.inputs["Emission Strength"].default_value=.45
+    bs.inputs["Emission Strength"].default_value=2.3
+
+
+def pull(m,x,z):
+    # Stainless rails stand proud of the glazing on a pair of short bosses.
+    for y in (.79,1.33):
+        m.rod("Brushed alloy",(x,y,z),(x,y,z+.088),.018,sides=12)
+    m.rod("Brushed alloy",(x,.72,z+.088),(x,1.40,z+.088),.019,sides=12)
+
+
+def washer(m,x,y,z):
+    # Compact track-mounted luminaires with a lip around the lens.
+    m.box("Shadow metal",x-.078,x+.078,y-.042,y,z-.063,z+.063)
+    m.rod("Shadow metal",(x,y-.04,z),(x,y-.18,z),.078,.088,12)
+    m.box("Lamp",x-.054,x+.054,y-.181,y-.17,z-.054,z+.054)
 
 
 def exterior(m):
     b=m.box
     # South-west reflecting basin is separated from the walk by a granite lip.
     b("Granite paving",-72,85,-.39,-.025,14,64)
-    b("Granite paving",-7,85,-.39,-.025,-2,14)
+    b("Portico stone",-7,17,-.39,-.025,-2,14)
+    b("Granite paving",17,85,-.39,-.025,-2,14)
     b("Granite paving",-72,-30,-.39,-.025,-2,14)
     b("Pool granite",-30,-7,-10.04,-10.0,-2,14)
     b("Pool granite",-30,-29.82,-.39,.015,-2,14)
@@ -234,15 +262,33 @@ def exterior(m):
     b("Soffit",-5.61,12.36,3.84,3.91,-1.76,4.82)
     b("Brushed alloy",-5.65,12.4,4.09,4.14,4.85,4.90)
     b("Shadow metal",-5.62,12.38,3.86,3.92,4.82,4.865)
-    for i in range(19):
-        x=-4.94+.94*i
-        b("Bronze aluminium",x,x+.014,3.83,3.84,-1.7,4.8)
+    for i in range(42):
+        z=-1.73+.156*i
+        b("Brushed alloy",-5.60,12.35,3.826,3.84,z,z+.024)
+    for i in range(10):
+        x=-5.5+1.95*i
+        b("Shadow metal",x,x+.018,3.81,3.84,-1.7,4.8)
+        b("Bronze aluminium",x,x+.014,3.92,4.18,4.85,4.855)
     for x in [-3.9,-1.45,1.0,3.45,5.9,8.35,10.8]:
-        b("Lamp",x,x+.50,3.823,3.837,2.42,2.54)
+        for z in [.78,3.15]:
+            b("Shadow metal",x-.03,x+.56,3.798,3.841,z-.032,z+.17)
+            b("Lamp",x,x+.53,3.79,3.80,z,z+.14)
     for x in [-4.72,4.43]:
         b("Canopy",x,x+.31,0,3.84,-1,.34)
         b("Glazing edge",x+.29,x+.31,.04,2.73,.341,.356)
     b("Canopy",-4.73,4.76,2.75,3.84,-.35,.29)
+    b("Shadow metal",-4.38,4.38,2.704,2.75,.02,.25)
+    b("Brushed alloy",-4.40,4.40,2.74,2.775,.26,.314)
+    for x in [-4.41,4.27]:
+        b("Brushed alloy",x,x+.14,0,2.75,-.07,.292)
+    # Flush entrance mat, threshold and the recessed guide tracks.
+    b("Shadow metal",-4.25,4.25,.001,.01,-.19,.165)
+    b("Soffit",-2.19,2.19,.001,.012,-1.95,-.20)
+    for k in range(24):
+        z=-1.93+k*.071
+        b("Brushed alloy",-2.19,2.19,.012,.016,z,z+.016)
+    for z in [-.12,-.04,.04,.12]:
+        b("Brushed alloy",-4.25,4.25,.01,.018,z,z+.024)
     m.face("Portal lettering",[(-3.96,2.8,.296),(4.15,2.8,.296),(4.15,3.49,.296),(-3.96,3.49,.296)],
            [(0,0),(1,0),(1,1),(0,1)])
     # Fixed sidelight and open-leaf glazed door frames.
@@ -253,16 +299,27 @@ def exterior(m):
         m.face("Reflected courtyard",[(a,.09,0),(c,.09,0),(c,2.63,0),(a,2.63,0)],
                [(a/12,0),(c/12,0),(c/12,.8),(a/12,.8)])
         b("Brushed alloy",a,c,.02,.09,-.045,.04)
-        b("Bronze aluminium",a+.10,a+.13,.86,1.23,.041,.085)
+        b("Glazing edge",a,c,2.59,2.63,-.04,.033)
+        for x in [a,c]:
+            b("Shadow metal",x-.01,x+.01,.09,2.62,-.028,.033)
+        pull(m,a+.105 if a>0 else c-.105,.011)
     for x in [-1.65,1.65]:
         b("Brushed alloy",x-.035,x+.035,.025,2.64,-1.3,-1.22)
         for y in [.08,2.58]:
             b("Brushed alloy",x-.035,x+.035,y,y+.06,-1.29,0)
         b("Frit glass",x-.008,x+.008,.13,2.57,-1.22,0)
+        for y in [.8,1.34]:
+            m.rod("Brushed alloy",(x-.09,y,-1.1),(x+.09,y,-1.1),.016)
+        for side in [-.09,.09]:
+            m.rod("Brushed alloy",(x+side,.74,-1.1),(x+side,1.40,-1.1),.018,sides=12)
     # Long glazed south elevation rises behind the low portal. No pane in route.
     for x in range(-7,49,3):
         b("Bronze aluminium",x-.052,x+.052,3.85 if -3<x<4 else .015,6.95,-2.01,-1.83)
         if x<-4 or x>=5:
+            b("Glazing edge",x,x+3,.01,.13,-2.04,-1.84)
+            b("Brushed alloy",x-.026,x+.026,.025,6.88,-2.055,-2.01)
+            for y in [.22,3.65,5.12]:
+                b("Shadow metal",x-.079,x+.079,y,y+.115,-2.09,-1.95)
             m.face("Reflected courtyard",[(x+.055,.12,-1.91),(x+2.94,.12,-1.91),
                                 (x+2.94,6.86,-1.91),(x+.055,6.86,-1.91)],
                    [(x/24,0),((x+3)/24,0),((x+3)/24,1),(x/24,1)])
@@ -271,8 +328,9 @@ def exterior(m):
     for j in range(14):
         y=4.1+j*.191
         b("Bronze aluminium",-7.2,47.8,y,y+.055,-1.84,-1.57)
-    for x in range(-7,49,6):
-        b("Brushed alloy",x,x+.055,3.93,6.95,-1.67,-1.57)
+    for x in range(-7,49):
+        b("Bronze aluminium",x,x+.038,3.93,6.95,-1.66,-1.49)
+        b("Brushed alloy",x,x+.038,3.93,6.95,-1.49,-1.47)
     # Exterior canopy end has a folded return fascia; vertical fins protect the
     # westmost glass bay and leave the sign legible from the public approach.
     for k in range(12):
@@ -300,6 +358,17 @@ def exterior(m):
     for x,z,h in [(-10.5,-5.35,6.7),(-29,-1.5,5.9),(38,2,6.6),(50,5,7.2),
                   (-34.6,4.2,5.8),(-39,8,8.2),(52,13,9.3)]:
         tree(m,x,z,h)
+    # The east garden is seen through several bays at once from the first stop.
+    b("Garden soil",9,62,-.08,.03,11.6,18.5)
+    b("Pool granite",9,62,.0,.20,11.47,11.63)
+    for i in range(9):
+        x=10+i*5.9
+        tree(m,x,13.4+2.3*(i%2),5.1+(i%3)*1.1)
+        for j in range(5):
+            a=x+j*1.18
+            h=RAND.uniform(.56,1.19)
+            m.face("Garden planting",[(a,0,12),(a+1.7,0,12),(a+1.7,h,12),(a,h,12)],
+                   [(0,0),(1,0),(1,1),(0,1)])
 
 
 def tree(m,x,z,h):
@@ -381,32 +450,46 @@ def walls(m):
     for x in [7.17,8.57]:
         b("Oiled oak",x,x+1.37,.048,3.44,-12.68,-12.62)
     for x in [8.37,8.68]:
-        b("Brushed alloy",x,x+.025,.88,1.39,-12.61,-12.55)
+        pull(m,x,-12.62)
     # Slatted seating with two stone feet repeats the rhythm of the window bays.
     for x in [14.3,31.1]:
         for k in range(6):
             b("Oiled oak",x,x+3.6,.42,.49,-10.69+k*.076,-10.63+k*.076)
         for i in [.36,3.0]:
-            b("Soffit",x+i,x+i+.17,.04,.42,-10.71,-10.23)
+            b("Soffit",x+i,x+i+.17,.0,.42,-10.71,-10.23)
     b("Shadow metal",24.49,27.51,.0,3.17,-11.74,-11.52)
     b("Oiled oak",24.61,27.40,.04,3.09,-11.53,-11.48)
     b("Pale ceiling",-7.47,47.72,6.79,7.01,-11.61,-1.82)
+    for z in [-10.66,-7.12,-3.52]:
+        b("Bronze aluminium",-7.4,47.62,6.19,6.27,z-.035,z+.035)
     for x in range(-7,48,3):
         b("Soffit",x-.11,x+.11,6.26,6.82,-11.53,-1.93)
-        b("Limestone trim",x+.108,x+.133,6.26,6.34,-11.53,-1.93)
-        if x%2:
-            b("Shadow metal",x-.205,x-.105,6.35,6.43,-10.83,-10.67)
-            b("Lamp",x-.20,x-.115,6.343,6.353,-10.81,-10.7)
+        b("Brushed alloy",x-.13,x+.13,6.245,6.28,-11.53,-1.93)
+        washer(m,x,6.19,-10.66)
+        washer(m,x,6.19,-7.12)
+        if x>=5:
+            b("Soffit",x-.105,x+.105,.0,6.3,-2.39,-2.13)
+            b("Brushed alloy",x-.115,x+.115,.0,.135,-2.41,-2.11)
+            b("Bronze aluminium",x-.058,x+.058,.15,6.3,-2.15,-2.01)
+            washer(m,x,6.19,-3.52)
     # Northbound passage between the southwest gallery and service core.
     b("Interior stone",-4.35,4.35,-.12,0,-29.0,-11.44)
     for x in [-4.34,4.15]:
         b("Hall masonry",x,x+.2,0,5.65,-28.45,-11.5)
         b("Shadow metal",x,x+.25,.0,.064,-28.45,-11.5)
     b("Pale ceiling",-4.35,4.38,5.62,5.91,-28.45,-11.44)
+    for x in [-3.12,3.12]:
+        b("Shadow metal",x-.04,x+.04,5.19,5.25,-28.44,-11.46)
+    for x in [-4.14,4.08]:
+        b("Brushed alloy",x,x+.07,.064,.084,-28.45,-11.5)
+        b("Shadow metal",x,x+.07,4.98,5.24,-28.45,-11.5)
+        b("Lamp",x-.006,x+.076,4.988,5.018,-28.45,-11.5)
     for z in [-12.0,-15.1,-18.2,-21.3,-24.4,-27.5]:
         b("Soffit",-4.35,4.35,5.24,5.63,z-.095,z+.095)
         for x in [-3.12,3.12]:
-            b("Lamp",x-.1,x+.1,5.225,5.242,z-.071,z+.071)
+            washer(m,x,5.19,z)
+        for x in [-4.14,4.10]:
+            b("Glazing edge",x,x+.045,.08,4.98,z-.024,z+.024)
     # Garden slot and transverse public landing; open planting is visible west.
     b("Interior stone",-14.1,15.6,-.12,0,-35.3,-28.4)
     b("Pale ceiling",-14.1,15.6,5.65,5.95,-35.26,-28.41)
@@ -435,16 +518,21 @@ def walls(m):
             b("Oiled oak",x+.025,x+.195,.03,3.09,-49.34+j*1.2,-48.16+j*1.2)
     b("Warm gallery stone",-11.98,2.52,0,6.62,-57.9,-57.64)
     b("Pale ceiling",-11.96,2.5,6.47,6.7,-57.86,-35.04)
+    for x in [-10.9,1.38]:
+        b("Shadow metal",x-.036,x+.036,6.016,6.09,-57.7,-35.12)
+    for x in [-11.74,2.2]:
+        b("Shadow metal",x,x+.081,0,.095,-57.7,-35.15)
+        b("Brushed alloy",x,x+.081,.095,.11,-57.7,-35.15)
     for z in range(-56,-34,3):
         b("Soffit",-11.91,2.47,6.08,6.49,z-.09,z+.09)
         for x in [-10.9,1.38]:
-            b("Lamp",x-.075,x+.075,6.068,6.08,z-.065,z+.065)
+            washer(m,x,6.016,z)
     # The near gallery door reveal and wood doors sit off the circulation axis.
     for x in [-9.8,-7.9]:
         b("Bronze aluminium",x,x+1.88,0,3.12,-57.62,-57.57)
         b("Oiled oak",x+.05,x+1.82,.055,3.06,-57.565,-57.543)
     for x in [-8.06,-7.79]:
-        b("Brushed alloy",x,x+.026,.83,1.42,-57.53,-57.46)
+        pull(m,x,-57.543)
 
 
 def source_view(scene):

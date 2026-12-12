@@ -1,4 +1,4 @@
-"""Place the photographed campus garden beneath a clear daytime sky."""
+"""Layer the photographed campus garden and the entrance's afternoon clouds."""
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageOps
@@ -10,7 +10,17 @@ w, h = 2048, 1024
 y, x = np.indices((h, w))
 lat = (h/2 - y) / h * np.pi
 height = np.power(np.clip(np.sin(lat) / .94, 0, 1), .67)[..., None]
-sky = np.array([176, 210, 231]) * (1-height) + np.array([57, 128, 189]) * height
+sky = np.array([200, 218, 222]) * (1-height) + np.array([32, 89, 133]) * height
+
+# Only the open sky above the parapet. Fade the top and bottom into the dome.
+source = ImageOps.exif_transpose(Image.open(photos / "IMG_5008.jpg")).convert("RGB")
+strip = source.crop((0,0,source.width,round(source.height*.246))).resize((w//4,141))
+clouds = np.array(strip,dtype=float)
+cover = np.clip((clouds[:,:,0]-127)/118,0,1)**1.2
+cover *= np.sin(np.linspace(0,np.pi,len(cover)))[:,None]**.54
+cover = np.tile(np.concatenate([cover,cover[:,::-1]],axis=1),(1,2))
+layer = sky[h//2-153:h//2-12]
+layer += (np.array([252,245,232])-layer)*cover[:,:,None]*.68
 
 view = ImageOps.exif_transpose(Image.open(photos / "IMG_5291.jpg")).convert("RGB")
 # Three unobstructed panes above the horizontal safety band.
@@ -25,7 +35,7 @@ for i in range(14):
     row, col = np.indices((depth,end-start))
     fade = np.clip(np.minimum(col,end-start-1-col)/8,0,1)*np.clip(row/5,0,1)
     alpha *= fade[...,None]
-    canopy = pixels*.63 + np.array([150,163,153])*.37
+    canopy = pixels*.68 + np.array([130,157,153])*.32
     patch = sky[h//2-depth:h//2,start:end]
     patch[:] = patch*(1-alpha) + canopy*alpha
 sky[h//2:] = np.array([141,151,123])
