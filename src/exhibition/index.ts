@@ -4,6 +4,7 @@ import {
   Euler,
   PerspectiveCamera,
   Quaternion,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three'
@@ -56,11 +57,43 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     spin = new Quaternion(),
     delta = new Quaternion()
   const homeRotation = new Quaternion(),
+    pitch = new Quaternion(),
+    horizontal = new Vector3(1,0,0),
     axis = new Vector3(0, 1, 0)
   const offsets = stations.map(() => new Quaternion())
   const tilt = stations.map(() => new Euler(0, 0, 0, 'YXZ'))
   let pointerX = 0, pointerY = 0
   const media = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const twilight = document.createElement('div')
+  twilight.className = 'twilight-switch'
+  twilight.hidden = true
+  twilight.setAttribute('role','group')
+  twilight.setAttribute('aria-label','光照')
+  root.append(twilight)
+  let dusk = Number(new URLSearchParams(location.search).get('light') === 'dusk')
+  let phase = dusk
+  if (dusk) {
+    root.classList.add('twilight')
+    view.dusk.value = 1
+  }
+  const times = ['日景','暮色'].map((name,i) => {
+    const option = document.createElement('button')
+    option.type = 'button'
+    option.textContent = name
+    option.ariaPressed = String(dusk === i)
+    option.onclick = () => {
+      dusk = i
+      times.forEach((item,j) => { item.ariaPressed = String(j === i) })
+      const url = new URL(location.href)
+      if (dusk) url.searchParams.set('light','dusk')
+      else url.searchParams.delete('light')
+      history.replaceState(history.state,'',url)
+      wake()
+    }
+    twilight.append(option)
+    return option
+  })
+  let travel: { from: number; to: number; start: number; duration: number } | undefined
   let w = 0,
     h = 0,
     requestedResize = true,
@@ -80,12 +113,27 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   let lastPrefetch = ''
   let direction = 1
   let focusEntry = false
-  let enlarged = false, magnification = 0
+  const cursor = new Vector2(), lamp = new Vector2()
+  let enlarged = false, magnification = 0, zoomFactor = 1
   function magnify() {
     if (active < 0 || stations[active].kind === 'painting') return
     enlarged = !enlarged
+    if (enlarged) {
+      cursor.set(0,0)
+      lamp.set(0,0)
+      const size = world.assets[active].size
+      zoomFactor = stackedView(w,h) ? 1.12 : size.x > 1.45 * size.y ? 1.53 : 1.16
+    }
     wake()
   }
+  root.addEventListener('pointermove', e => {
+    if (!enlarged || e.target !== canvas && e.target !== grab) return
+    cursor.set(2*e.clientX/w - 1,1 - 2*e.clientY/h)
+    wake()
+  })
+  window.addEventListener('keydown',e => {
+    if (enlarged && e.key === 'Escape' && !root.hidden) magnify()
+  })
   const navigation = tourNavigation(root, (position) => {
     // Adjacent stops travel through the gallery. Skip intervening spins when
     // jumping several chapters, without loading each high-resolution object.
@@ -98,13 +146,22 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     p = target = position
     if (!media.matches) canvas.animate([{ opacity:0.18 },{ opacity:1 }],{ duration:360, easing:'ease-out' })
     wake()
-  }, magnify)
+  }, magnify, value => { zoomFactor = value; wake() })
   grab.addEventListener('dblclick',magnify)
+  canvas.addEventListener('click', event => {
+    if (!museumReady || active !== -1 || travel || p < hallStart || p >= quizEntrance) return
+    const i = stationAt(p)
+    const a = world.assets[i]
+    center.copy(a.home).project(camera)
+    const dx = event.clientX - (center.x+1)*w/2, dy = event.clientY - (1-center.y)*h/2
+    if (center.z < 1 && Math.abs(dx) < Math.min(.21*w,.19*h) && Math.abs(dy) < .24*h)
+      navigation.jump(i)
+  })
   let exit: { start?: number; resolve: () => void } | undefined
   let updatePool: ReturnType<typeof preparePool>
   world.architecture
     .then(() => {
-      updatePool = preparePool(renderer, world.scene, camera)
+      updatePool = preparePool(canvas, world.scene, camera)
       museumReady = true
       if (initialStation) p = target = exhibitStop(initialStation)
       wake()
@@ -224,7 +281,12 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if (requestedResize) resize()
     const dt = Math.min(0.055, Math.max(1 / 240, (time - lastTime) / 1000))
     lastTime = time
-    if (!exit) {
+    if (travel && museumReady && !exit) {
+      const u = media.matches ? 1 : clamp((time - travel.start) / travel.duration)
+      p = target = MathUtils.lerp(travel.from,travel.to,u)
+      window.scrollTo({top:p * maxScroll,behavior:'instant'})
+      if (u === 1) travel = undefined
+    } else if (!exit) {
       p = !museumReady ? 0 : media.matches ? target : MathUtils.lerp(p, target, 1 - Math.exp(-dt * 19))
       if (Math.abs(p - target) < 0.000012) p = target
     }
@@ -245,6 +307,20 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     }
     cameraAt(p, eye, aim)
     const entry = entranceTime(p)
+    if (museumReady) {
+      phase = media.matches ? dusk : MathUtils.clamp(dusk,phase - dt / 1.65,phase + dt / 1.65)
+      const light = ease(phase)
+      const approach = next ? range(p,stations[next-1].end,stations[next].start) : range(entry,.235,.28)
+      const lastBay = next > 0 && approach < .5
+      world.setTime(light,entry,lastBay ? next-1 : next,ease(next ? Math.abs(approach*2-1) : approach))
+      view.dusk.value = light
+      if (root.classList.contains('twilight') !== (phase >= .5)) {
+        root.classList.toggle('twilight',phase >= .5)
+        text.refresh(hero)
+        text.refresh(entranceMenu)
+      }
+      if (twilight.hidden !== (entry > .19)) twilight.hidden = entry > .19
+    }
     if (w / h < 0.95 && entry < 0.24) {
       const atDoor = ease(range(entry, 0.035, 0.075)) * (1 - ease(range(entry, 0.18, 0.24)))
       eye.z += 4 * atDoor
@@ -254,8 +330,8 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if (w / h < 0.95 && entry < 0.075) {
       // On a portrait screen widen the view of both the western pool and the door.
       const opening = 1 - ease(entry / 0.075)
-      eye.z += opening * 8
-      aim.x -= opening * 1.5
+      eye.z += opening * 15
+      aim.x -= opening * 1.15
     }
     camera.position.copy(eye)
     camera.lookAt(aim)
@@ -277,7 +353,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     if (active !== index || blend === 0) {
       if (active !== -1) {
         const old = world.assets[active]
-        world.scene.add(old.pivot)
+        world.display(active,false)
         old.pivot.position.copy(old.home)
         old.pivot.scale.setScalar(1)
         old.pivot.rotation.set(0, stations[active].yaw, 0)
@@ -290,18 +366,22 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       active = blend > 0 ? index : -1
       cacheStation = -1
     }
-    const waterMoving = !blend && !media.matches && !!updatePool?.(time * 0.001)
+    const waterMoving = !blend && !!updatePool?.(time * 0.001, view.dusk.value, !media.matches)
     if (blend < 0.5) enlarged = false
     const level = Number(enlarged)
     magnification = media.matches || Math.abs(level - magnification) < 0.002
       ? level : MathUtils.lerp(magnification,level,1 - Math.exp(-dt * 12))
+    const relighting = enlarged && !media.matches && lamp.distanceToSquared(cursor) > .00003
+    if (relighting) lamp.lerp(cursor,1 - Math.exp(-dt * 14))
+    else lamp.copy(cursor)
+    view.lens.value = magnification
     const narrow = stackedView(w,h)
     const scanning = painting && narrow && q > 0.24 && q < 0.98
-    navigation(museumReady && !scanning ? p : 0, next, !painting && blend > 0.85, enlarged)
+    navigation.render(museumReady && !scanning ? p : 0, next, !painting && blend > 0.85, enlarged, zoomFactor)
     if (blend > 0) {
       active = index
       const a = world.assets[index]
-      if (a.pivot.parent !== world.front) world.front.add(a.pivot)
+      if (a.pivot.parent !== world.front) world.display(index,true)
       world.supports[index].shadow.visible = blend < 0.08
       const fov = Math.tan(MathUtils.degToRad(camera.fov / 2))
       const viewingDepth = 1.95
@@ -313,26 +393,34 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       const width = painting ? a.size.x : Math.hypot(a.size.x, a.size.z)
       const whole = Math.min(frustumH * fitHeight / a.size.y, frustumH * camera.aspect * fitWidth / width)
       const zoom = painting ? ease(range(q, 0.22, 0.42)) * (1 - ease(range(q, 0.83, 1))) : 0
-      const nx = narrow ? 0 : 0.36 * (1 - magnification)
+      let nx = narrow ? 0 : 0.36 * (1 - magnification)
       const closeWidth = Math.min(0.89, 0.95 - Math.abs(nx))
       const close = Math.min(frustumH * 2.55 / a.size.y, frustumH * camera.aspect * closeWidth / width)
       const scale = MathUtils.lerp(whole, Math.max(whole, close), zoom) * (station.focusScale ?? 1)
-        * (1 + magnification * (wideObject && !narrow ? 0.55 : 0.32))
+        * (1 + magnification * (zoomFactor - 1))
       const projectedHeight = scale * a.size.y / frustumH
       const restY = narrow ? Math.max(-0.35, Math.min(-0.2, whole * a.size.y / frustumH - 0.69))
         : wideObject ? -0.13 : -0.025
       // At magnification, move the top and bottom edges through the viewport in reading order.
       const scan = ease(range(q, 0.42, 0.83))
       const readingHeight = narrow ? Math.min(0.62, projectedHeight * 0.76) : 0.84
-      const ny = (restY + 2 * (station.focusLift ?? 0)) * (1 - zoom) * (1 - magnification)
+      let ny = (restY + 2 * (station.focusLift ?? 0)) * (1 - zoom) * (1 - magnification)
         + zoom * (scan * 2 - 1) * Math.max(0, projectedHeight - readingHeight)
+      // At macro scale the edges remain reachable with the same light gesture.
+      nx -= lamp.x * magnification * Math.max(0,scale * width / (frustumH*camera.aspect) - .81)
+      ny -= lamp.y * magnification * Math.max(0,projectedHeight - .72)
       desired.set(nx * viewingDepth * fov * camera.aspect, ny * viewingDepth * fov, -viewingDepth)
       camera.localToWorld(desired)
       a.pivot.position.lerpVectors(a.home, desired, blend)
+      if (!media.matches) a.pivot.position.y += Math.sin(Math.PI * blend) * Math.min(.21,station.span*.44)
       a.pivot.scale.setScalar(MathUtils.lerp(1, scale, blend))
       const turn = q - Math.sin(q * 2 * Math.PI) * 0.065
       spin.setFromAxisAngle(axis, painting ? 0 : Math.PI * 2 * turn)
-      world.focusLight(index,blend,turn)
+      if (!media.matches && station.support === 'plinth') {
+        const arc = wideObject ? .26 : .15
+        spin.premultiply(pitch.setFromAxisAngle(horizontal,arc * Math.sin(Math.PI*q)**2))
+      }
+      world.focusLight(index,blend,turn,magnification,lamp)
       const grains = a.grains!
       grains.visible = !media.matches && blend < 1
       if (grains.visible) {
@@ -360,17 +448,17 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       renderer.clearDepth()
       renderer.render(world.front, camera)
       center.copy(a.pivot.position).project(camera)
-      ballX = ((center.x + 1) * w) / 2
-      ballY = ((1 - center.y) * h) / 2
+      ballX = enlarged ? w / 2 : ((center.x + 1) * w) / 2
+      ballY = enlarged ? h / 2 : ((1 - center.y) * h) / 2
       ballRadius = Math.max(65, Math.min(w * 0.39, h * 0.34))
       if (blend > 0.45) {
-        const bw = Math.min(w * 0.9, Math.max(120, ((scale * a.size.x) / frustumH) * h + 45))
+        const bw = enlarged ? w : Math.min(w * 0.9, Math.max(120, ((scale * width) / frustumH) * h + 45))
         const bh = Math.max(110, ((scale * a.size.y) / frustumH) * h + 38)
-        const top = Math.max(0, ballY - bh / 2)
-        const bottom = Math.min(h, ballY + bh / 2)
+        const top = enlarged ? 0 : Math.max(0, ballY - bh / 2)
+        const bottom = enlarged ? h : Math.min(h, ballY + bh / 2)
         Object.assign(grab.style, {
           display: 'block',
-          left: ballX - bw * 0.5 + 'px',
+          left: enlarged ? '0' : ballX - bw * 0.5 + 'px',
           top: top + 'px',
           width: bw + 'px',
           height: Math.max(0, bottom - top) + 'px',
@@ -383,7 +471,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       view.render(renderer, 0, openingOpacity + menuOpacity, Number(menuOpacity > 0))
     }
     if (station && blend > 0.999 && q > 0 && q < 1) {
-      const reveal = ease(range(q, 0, painting ? 0.12 : 1 / 3))
+      const reveal = ease(range(q, 0, painting ? 0.12 : .17))
       const dust = ease(range(q, painting ? 0.22 : 0.5, painting ? 0.43 : 11 / 12))
       text.render(index, reveal, Math.max(dust,magnification))
     }
@@ -409,7 +497,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       wake()
       return
     }
-    if ((museumReady && p !== target) || waterMoving || magnification !== level) wake()
+    if ((museumReady && (travel || phase !== dusk || p !== target)) || waterMoving || magnification !== level || relighting) wake()
   }
 
   function stationAt(progress: number) {
@@ -418,15 +506,34 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
   }
 
   function scrollToStage(progress: number, instant = false) {
+    travel = undefined
+    if (!instant && !media.matches && museumReady && p !== progress) {
+      const enterHall = progress === entryButtonStop
+      const climb = progress === entranceMenuStop && p < entranceMenuStop
+      // Skip only the still part of the menu. The ink dissolves before the
+      // doors open, and adjacent works keep their full lift and return arcs.
+      const from = enterHall ? Math.max(p,entranceMenuStop*1.19) : p
+      const duration = enterHall ? 3480 : climb ? 2280 :
+        MathUtils.clamp(Math.abs(progress - from) * routeScreens * 635,950,3200)
+      travel = {from, to:progress, start:performance.now(), duration}
+      direction = Math.sign(progress - p)
+      wake()
+      return
+    }
     const scrollRange = Math.max(0, root.offsetHeight - window.innerHeight)
-    window.scrollTo({ top: progress * scrollRange, behavior: instant || media.matches ? 'instant' : 'smooth' })
+    window.scrollTo({ top: progress * scrollRange, behavior: 'instant' })
   }
 
+  const interrupt = () => { travel = undefined }
+  window.addEventListener('wheel',interrupt,{passive:true})
+  window.addEventListener('touchstart',interrupt,{passive:true})
   enter.addEventListener('click', () => scrollToStage(entryButtonStop))
   window.addEventListener(
     'scroll',
     () => {
       if (root.hidden) return
+      if (travel && Math.abs(scrollY - target * maxScroll) < 1.1) return
+      travel = undefined
       const nextTarget = clamp(scrollY / maxScroll)
       if (nextTarget !== target) direction = Math.sign(nextTarget - target)
       target = nextTarget
@@ -475,6 +582,7 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
       wake()
     },
     dissolve() {
+      travel = undefined
       if (media.matches || document.hidden || renderer.getContext().isContextLost()) return
       return new Promise<void>((resolve) => {
         exit = { resolve }

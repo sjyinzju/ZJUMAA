@@ -12,10 +12,14 @@ import {
 import { stackedView } from './route'
 
 export class Compositor {
+  readonly dusk = { value: 0 }
+  readonly lens = { value: 0 }
   readonly target = new WebGLRenderTarget(1, 1, { type: HalfFloatType })
   private camera = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
   private scene = new Scene()
   private uniforms = {
+    dusk: this.dusk,
+    lens: this.lens,
     background: { value: this.target.texture },
     texel: { value: new Vector2() },
     amount: { value: 0 },
@@ -32,17 +36,17 @@ export class Compositor {
       uniforms: this.uniforms,
       vertexShader: `varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
       fragmentShader: `uniform sampler2D background;uniform vec2 texel;
-        uniform float amount,wash,caption,tall,composed;varying vec2 v;
+        uniform float amount,wash,caption,tall,composed,dusk,lens;varying vec2 v;
         void main(){
           if(composed<.5) {
             float side=1.-smoothstep(.05,.72,v.x);
             float up=smoothstep(.05,.74,v.y);
             float opening=mix(.37*side*up+.06*up,up*.57,tall);
             float reading=mix(.94*(1.-smoothstep(.14,.53,v.x)),.68*side+.22*up,tall);
-            float alpha=wash*mix(opening,reading,caption);
-            gl_FragColor=vec4(.956,.938,.887,alpha); return;
+            float alpha=wash*mix(opening+dusk*.25*up*side,reading,caption);
+            gl_FragColor=vec4(mix(vec3(.956,.938,.887),vec3(.018,.076,.104),dusk),alpha); return;
           }
-          vec2 r=texel*amount*6.;
+          vec2 r=texel*amount*(8.+lens*12.);
           vec3 c=texture2D(background,v).rgb*.16;
           for(int i=0;i<12;i++){
             float a=float(i)*2.39996;
@@ -56,9 +60,14 @@ export class Compositor {
           // Retain the shape of the gallery in the shadows of the close-up.
           vec2 delta=(v-mix(vec2(.68,.50),vec2(.5,.38),tall))*vec2(1.,.85);
           float edge=smoothstep(.09,.8,length(delta));
-          float shade=amount*(.21+.29*edge)+caption*mix(side*.33,up*.38,tall);
+          float shade=amount*(.36+.28*edge)+caption*mix(side*.29,up*.27,tall);
           gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(.032,.084,.075),shade);
-          float bar=amount*mix(.138,.18,tall);
+          // In the detail view only a broad pool of reflected light and a hint
+          // of the original room remain, leaving the full height to the object.
+          vec2 d=(v-vec2(.54,.53))*vec2(texel.y/texel.x,1.);
+          vec3 velvet=vec3(.011,.038,.042)+vec3(.11,.148,.122)*exp(-3.7*dot(d,d));
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,velvet,.943*lens);
+          float bar=amount*(1.-lens)*mix(.138,.18,tall);
           float inside=smoothstep(bar-.0015,bar+.0015,min(v.y,1.-v.y));
           gl_FragColor.rgb=mix(vec3(.027,.048,.044),gl_FragColor.rgb,inside);
         }`,

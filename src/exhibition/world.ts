@@ -4,7 +4,6 @@ import {
   CanvasTexture,
   Color,
   DirectionalLight,
-  EquirectangularReflectionMapping,
   ExtrudeGeometry,
   Float32BufferAttribute,
   Group,
@@ -17,9 +16,11 @@ import {
   PMREMGenerator,
   Scene,
   Shape,
+  SpotLight,
   type Object3D,
   SRGBColorSpace,
   Vector3,
+  type Vector2,
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three'
@@ -30,6 +31,7 @@ import { makePainting, upgradePainting } from './painting'
 import { stations } from './route'
 import { idle } from './idle'
 import { gilding } from './gilding'
+import { architectureLighting } from './atmosphere'
 
 const paper = new MeshStandardMaterial({ color: 0xdedcd1, roughness: 0.84, vertexColors: true })
 const metal = new MeshStandardMaterial({ color: 0x625443, metalness: 0.52, roughness: 0.46 })
@@ -114,8 +116,19 @@ function lights(scene: Scene, shadows: boolean) {
     sun.shadow.bias = -0.00022
     sun.shadow.normalBias = 0.016
   }
-  scene.add(sun.target, sky, sun, new AmbientLight(0xfff5e5, 0.15))
-  return sun
+  const ambient = new AmbientLight(0xfff5e5, 0.15)
+  scene.add(sun.target, sky, sun, ambient)
+  const day = new Color(0xffebce), night = new Color(0x9cbaff)
+  return {
+    sun,
+    setTime(t: number) {
+      sky.intensity = 0.91 - t * 0.57
+      ambient.intensity = 0.15 - t * 0.105
+      sun.intensity = 2.38 - t * 2.21
+      sun.color.lerpColors(day,night,t)
+      scene.environmentIntensity = .395 - t * .315
+    },
+  }
 }
 
 export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wake: () => void) {
@@ -132,14 +145,20 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
   renderer.shadowMap.autoUpdate = false
-  lights(scene, true)
-  const main = lights(front, false)
+  const outdoors = lights(scene, true)
+  const studio = lights(front, false)
+  const main = studio.sun
   const rim = new DirectionalLight(0xffe1a8, 0)
-  front.add(rim)
+  const torch = new SpotLight(0xffedcc,0,5,.33,.94)
+  front.add(rim,torch,torch.target)
+  // The display case has its own soft light. A single source follows the
+  // occupied bay and fades out between stands instead of lighting all ten.
+  const track = new SpotLight(0xffedd1,0,5,.37,.92)
+  scene.add(track,track.target)
   // The broad gallery light becomes a raking key as the exhibit leaves its stand.
-  const sunPosition = main.position.clone()
+  const sunPosition = main.position.clone(), keyColor = new Color(0xffebce)
   const key = new Vector3()
-  function focusLight(i: number, blend: number, turn: number) {
+  function focusLight(i: number, blend: number, turn: number, lens: number, cursor: Vector2) {
     const s = stations[i]
     const paper = s.kind === 'painting'
     const stone = s.support === 'wedge'
@@ -147,10 +166,18 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     key.set(-1.35 + 0.55 * arc, 1.48, paper ? 2.4 : stone ? 0.42 : 1.15)
     key.applyQuaternion(camera.quaternion).multiplyScalar(29).add(main.target.position)
     main.position.lerpVectors(sunPosition, key, blend)
-    main.intensity = 2.32 + blend * (paper ? -0.93 : stone ? -0.52 : 0.95)
+    main.color.lerpColors(outdoors.sun.color,keyColor,blend)
+    main.intensity = outdoors.sun.intensity * (1-blend) + blend * (paper ? 1.39 : stone ? 1.8 : 3.27) * (1-.72*lens)
     rim.position.set(1.6, 0.7 + arc * 0.5, -1.25).applyQuaternion(camera.quaternion)
     rim.intensity = blend * (paper ? 0 : stone ? 0.82 : 3.35)
-    front.environmentIntensity = scene.environmentIntensity + blend * (paper ? 0.08 : stone ? -0.14 : 0.17)
+    front.environmentIntensity = scene.environmentIntensity * (1-blend) + blend * (paper ? .49 : stone ? .32 : .68) * (1-.35*lens)
+    torch.intensity = lens * (stone ? 11 : 19)
+    if (lens > 0) {
+      torch.position.set(cursor.x*1.88-.32,cursor.y*1.72+.46,-.4)
+      torch.target.position.set(cursor.x*.82,cursor.y*.62,-1.95)
+      camera.localToWorld(torch.position)
+      camera.localToWorld(torch.target.position)
+    }
   }
   const supports = stations.map((_, i) => plinth(i))
   supports.forEach((p) => {
@@ -173,7 +200,6 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       grains: undefined as ReturnType<typeof gilding> | undefined,
       detail: undefined as Object3D | undefined,
       pending: false,
-      nearby: false,
     }
   })
   let revision = 0
@@ -189,28 +215,34 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       const asset = assets[i]
       fit(i, model, asset.size)
       asset.preview = model
-      asset.grains = gilding(model, station.span)
+      asset.grains = gilding(model, asset.size)
       asset.pivot.add(model,asset.grains)
       mount(i, model)
     })
   })
+  let facade: ReturnType<typeof architectureLighting>
+  let previousLight = -1
+  function setTime(light: number, entry: number, i: number, weight: number) {
+    facade.update(light,entry)
+    const station = stations[i]
+    track.target.position.copy(assets[i].home)
+    track.position.set(1.15,1.95,1.15).applyAxisAngle(up,station.yaw).add(track.target.position)
+    track.intensity = weight * (6 + light*27)
+    if (light === previousLight) return
+    previousLight = light
+    outdoors.setTime(light)
+    studio.setTime(light)
+    paper.emissive.setRGB(.19 * light,.145 * light,.083 * light)
+    revision++
+  }
+  const up = new Vector3(0,1,0)
   const architecture = Promise.all([
     loadModel('models/museum.glb'),
     loadImage('models/campus-horizon.jpg'),
     previews,
   ]).then(([building, horizon]) => {
-    horizon.mapping = EquirectangularReflectionMapping
-    horizon.colorSpace = SRGBColorSpace
-    scene.background = horizon
-    building.traverse((o) => {
-      if (!(o instanceof Mesh)) return
-      const m = Array.isArray(o.material) ? o.material[0] : o.material
-      if (m.transparent) m.depthWrite = false
-      if (m.map) m.map.anisotropy = Math.min(anisotropy, 8)
-      o.castShadow = !m.transparent && !/water|reflection|sunlight|shadow/i.test(m.name)
-      o.receiveShadow = true
-    })
-    scene.add(building)
+    facade = architectureLighting(building,horizon,anisotropy)
+    scene.add(building,facade.sky)
     renderer.shadowMap.needsUpdate = true
     revision++
     wake()
@@ -296,12 +328,15 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     asset.pivot.rotation.y = station.yaw
   }
 
-  function selectDetail(i: number) {
+  function display(i: number, focused: boolean) {
     const a = assets[i]
+    const layer = focused ? front : scene
+    if (a.pivot.parent !== layer) layer.add(a.pivot)
+    // Gallery silhouettes and the pool reflection never need the macro mesh.
+    // Keep its texture and lighting program resident in the foreground only.
     if (!a.detail || a.detail === a.preview) return
-    if (a.detail.visible !== a.nearby) revision++
-    a.detail.visible = a.nearby
-    a.preview!.visible = !a.nearby
+    a.detail.visible = focused
+    a.preview!.visible = !focused
   }
 
   async function refine(i: number) {
@@ -331,7 +366,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       model.position.y += (size.y - a.size.y) / 2
       a.pivot.add(model)
       a.detail = model
-      selectDetail(i)
+      display(i,a.pivot.parent === front)
     }
     revision++
     wake()
@@ -354,10 +389,6 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     }
   }
   function preload(current: number, destination: number, direction: number) {
-    assets.forEach((a, i) => {
-      a.nearby = Math.abs(current - i) <= 1
-      selectDetail(i)
-    })
     const order = [destination, current, destination + direction, current + direction,
       destination + 2 * direction, destination - direction]
     queue = [...new Set(order)].filter(i => i >= 0 && i < stations.length)
@@ -369,7 +400,9 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     front,
     assets,
     supports,
+    display,
     focusLight,
+    setTime,
     architecture,
     preload,
     get revision() {

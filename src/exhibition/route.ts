@@ -31,12 +31,13 @@ export const entranceTime = (p: number) => p * 0.282 / stations[0].start
 const entryProgress = (time: number) => time * stations[0].start / 0.282
 export const entranceMenuStop = entryProgress(0.12)
 export const hallStart = entryProgress(0.18)
-export const entryButtonStop = entryProgress(0.225)
+export const entryButtonStop = entryProgress(.281)
 export const routeScreens = Math.ceil(total) + 1
 export const quizEntrance = 1 - doorHold / total
 
 export function exhibitStop(station: typeof stations[number]) {
-  const local = station.kind === 'painting' ? 0.265 : 0.46
+  // Land with the chased band and the open strap in view.
+  const local = station.kind === 'painting' ? 0.265 : station.file === 'jue' ? 0.275 : 0.46
   return station.start + (station.end - station.start) * local
 }
 
@@ -53,8 +54,8 @@ const legs = [
   {
     from: 0,
     to: entryProgress(0.075),
-    path: curve([[-13, 2.65, 30.5], [-9, 2.42, 24], [-3.8, 2.15, 17], entrance]),
-    look: curve([[-4.4, 4.55, -0.5], [-4.1, 3.05, -0.7], doorway]),
+    path: curve([[-17, 2.82, 27.3], [-13, 1.76, 21], [-7.4, 1.54, 16], entrance]),
+    look: curve([[-5.8, 4.78, -0.5], [-5.25, 2.72, -0.7], doorway]),
   },
   {
     from: hallStart,
@@ -75,7 +76,7 @@ const legs = [
   {
     from: lastStation.end,
     to: quizEntrance,
-    path: curve([lastStation.camera, [-9.35, 1.62, -52.45]]),
+    path: curve([lastStation.camera, [-7.9, 1.62, -54.1]]),
     look: curve([lastStation.aim, [-7.91, 1.55, -57.54]]),
   },
 ]

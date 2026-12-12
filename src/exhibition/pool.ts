@@ -1,7 +1,6 @@
 import {
   Box3,
   Frustum,
-  Group,
   Matrix4,
   Mesh,
   PerspectiveCamera,
@@ -9,10 +8,8 @@ import {
   ShaderMaterial,
   Vector3,
   type Scene,
-  type WebGLRenderer,
 } from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
-import { cameraAt } from './route'
 
 const water = {
   name: 'South reflecting basin',
@@ -21,6 +18,7 @@ const water = {
     textureMatrix: { value: new Matrix4() },
     color: { value: null },
     time: { value: 0 },
+    touch: { value: new Vector3(0,0,-10) },
   },
   vertexShader: `
     uniform mat4 textureMatrix;
@@ -34,6 +32,7 @@ const water = {
   fragmentShader: `
     uniform sampler2D tDiffuse;
     uniform float time;
+    uniform vec3 touch;
     varying vec4 projected;
     varying vec3 point;
     void main() {
@@ -45,12 +44,20 @@ const water = {
       float ripple = sin(phase) * (1. - smoothstep(.65, 3., fwidth(phase)));
       vec2 uv = projected.xy / projected.w;
       uv += vec2(.00092 * crossSwell + .00048 * ripple, .00175 * swell + .00185 * ripple);
+      vec2 wave=p-touch.xy;
+      float age=max(0.,time-touch.z);
+      float d=length(wave);
+      float ring=d-age*2.4;
+      float crest=sin(16.*ring)*exp(-3.1*ring*ring-1.05*age);
+      crest*=1.-smoothstep(1.,3.5,fwidth(d)*16.);
+      uv+=wave/max(.04,d)*crest*vec2(.017,.043);
       vec3 reflected = texture2D(tDiffuse, uv).rgb * .58
         + texture2D(tDiffuse, uv + vec2(.0011, .0026)).rgb * .21
         + texture2D(tDiffuse, uv - vec2(.0011, .0026)).rgb * .21;
       float grazing = 1. - max(0., normalize(cameraPosition - point).y);
       vec3 basin = vec3(.018, .045, .042) + .005 * swell;
-      vec3 c = mix(basin, reflected * vec3(.38, .52, .53), .14 + .68 * pow(grazing, 2.5));
+      vec3 c = mix(basin, reflected * vec3(.64, .78, .80), .18 + .74 * pow(grazing, 2.5));
+      c += vec3(1.,.85,.57)*.48*max(0.,crest);
       c += .007 * max(ripple, 0.) * max(swell, 0.);
       gl_FragColor = vec4(c, 1.);
       #include <tonemapping_fragment>
@@ -58,29 +65,7 @@ const water = {
     }`,
 }
 
-// Fit the one-time reflection texture to the water surface, including rippled edges.
-function basinCamera(bounds: Box3, viewer: PerspectiveCamera) {
-  const camera = viewer.clone()
-  const aim = bounds.getCenter(new Vector3())
-  cameraAt(0, camera.position, new Vector3())
-  if (viewer.aspect < 0.95) camera.position.z += 8
-  camera.lookAt(aim)
-  camera.updateMatrixWorld()
-  const projected = new Box3()
-  for (const x of [bounds.min.x, bounds.max.x]) {
-    for (const z of [bounds.min.z, bounds.max.z]) {
-      const p = new Vector3(x, aim.y, z).applyMatrix4(camera.matrixWorldInverse)
-      projected.expandByPoint(p.multiplyScalar(-camera.near / p.z))
-    }
-  }
-  projected.expandByVector(projected.getSize(new Vector3()).multiplyScalar(0.08))
-  const { min, max } = projected
-  camera.projectionMatrix.makePerspective(min.x, max.x, max.y, min.y, camera.near, camera.far)
-  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
-  return camera
-}
-
-export function preparePool(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera) {
+export function preparePool(canvas: HTMLCanvasElement, scene: Scene, camera: PerspectiveCamera) {
   let poolMesh: Mesh | undefined
   scene.traverse((object) => {
     if (
@@ -96,8 +81,8 @@ export function preparePool(renderer: WebGLRenderer, scene: Scene, camera: Persp
   const geometry = new PlaneGeometry(size.x, size.z)
   const pool = new Reflector(geometry, {
     shader: water,
-    textureWidth: 768,
-    textureHeight: 192,
+    textureWidth: 960,
+    textureHeight: 540,
     multisample: 0,
     clipBias: 0.0005,
   })
@@ -106,26 +91,37 @@ export function preparePool(renderer: WebGLRenderer, scene: Scene, camera: Persp
   pool.updateMatrixWorld()
   poolMesh.visible = false
   scene.add(pool)
-  // Reflector uses its oblique clipping plane to reject geometry below the water.
-  // The target stays in linear HDR; the display material applies the output transform.
-  pool.onBeforeRender(
-    renderer,
-    scene,
-    basinCamera(bounds, camera),
-    geometry,
-    pool.material as ShaderMaterial,
-    new Group(),
-  )
-  pool.onBeforeRender = () => {}
+  // Only the ripples move while the viewer is standing still. Reuse the HDR
+  // reflection until the real camera or the sun moves.
   const frustum = new Frustum()
-  const projection = new Matrix4()
-  const phase = (pool.material as ShaderMaterial).uniforms.time
-  return (seconds: number) => {
-    // Beyond the south hall a solid gallery bar separates the walk from the basin.
-    if (camera.position.z < -11.7) return false
+  const projection = new Matrix4(), previous = new Matrix4()
+  const { time, touch } = (pool.material as ShaderMaterial).uniforms
+  const reflect = pool.onBeforeRender
+  let previousLight = -1, light = 0
+  pool.onBeforeRender = function(...args) {
+    if (previousLight === light && previous.equals(projection)) return
+    previousLight = light
+    previous.copy(projection)
+    reflect.apply(pool,args)
+  }
+  const point = new Vector3()
+  const stir = (event: PointerEvent) => {
+    if (!pool.visible || !time.value || event.pointerType === 'touch' && event.type === 'pointermove') return
+    if (event.type === 'pointermove' && time.value - touch.value.z < .76) return
+    point.set(event.clientX / canvas.clientWidth * 2 - 1, 1 - event.clientY / canvas.clientHeight * 2, .5)
+      .unproject(camera).sub(camera.position)
+    if (point.y >= 0) return
+    point.multiplyScalar((pool.position.y-camera.position.y)/point.y).add(camera.position)
+    if (point.x >= bounds.min.x && point.x <= bounds.max.x && point.z >= bounds.min.z && point.z <= bounds.max.z)
+      touch.value.set(point.x,point.z,time.value)
+  }
+  canvas.addEventListener('pointerdown',stir)
+  canvas.addEventListener('pointermove',stir)
+  return (seconds: number, dusk: number, moving: boolean) => {
+    light = dusk
     frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    if (!frustum.intersectsBox(bounds)) return false
-    phase.value = seconds
-    return true
+    pool.visible = camera.position.z >= -11.7 && frustum.intersectsBox(bounds)
+    time.value = moving ? seconds : 0
+    return pool.visible && moving
   }
 }

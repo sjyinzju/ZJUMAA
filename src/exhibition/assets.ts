@@ -11,7 +11,7 @@ async function readAsset<T>(path: string, decode: (response: Response) => Promis
   const url = import.meta.env.BASE_URL + path + '?v=' + __EXHIBIT_VERSIONS__[path]
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(url, { cache: attempt ? 'reload' : 'force-cache' })
+      const response = await fetch(url, { cache: attempt ? 'reload' : import.meta.env.DEV ? 'no-cache' : 'force-cache' })
       if (!response.ok) throw new Error(`${response.status} ${path}`)
       return await decode(response)
     } catch (error) {
