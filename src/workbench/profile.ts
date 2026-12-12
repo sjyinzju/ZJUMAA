@@ -2,37 +2,23 @@ import { activityNames, activityTypes, type Account, type Activity } from '../..
 import './profile.css'
 import { pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
+import { museumCover } from './cover'
 import goosePhoto from './goose.webp'
 import { icon } from './icons'
-import { attendanceName, button, displayDate, el, field, link, memberStatus, message, modal, page, registrationName, roleName, rowsTable, value, workForm } from './ui'
-
-export function activityRecords(history: Activity[]) {
-  return rowsTable(['活动','类别','时间','报名','参与情况','结果'], history.map((record) => [record.title,
-    activityNames[record.type], displayDate(record.startsAt), record.registration ? registrationName[record.registration] : '—',
-    record.attendance ? attendanceName[record.attendance] : '—', record.result || '—']), '暂无活动记录','活动记录')
-}
+import { activityRecords } from './activity-calendar'
+import { button, el, field, link, memberStatus, message, modal, page, roleName, value, workForm } from './ui'
 
 export async function profile(ctx: WorkbenchContext) {
   const { account, history } = await api<{ account: Account; history: Activity[] }>('profile',{ signal:ctx.signal })
   const frame = page('个人中心',account.member ? '查看个人档案与馆内志愿服务记录。' : '查看个人档案与管理账号。')
   const heading = frame.querySelector('header')!
-  const cover = el('section','work-profile-cover')
-  const portrait = el('div','work-profile-welcome')
-  const displayName = el('h2','',account.name)
-  portrait.append(el('span','work-profile-role',roleName[account.role]),displayName)
+  const { cover, title:displayName, body } = museumCover(account.name,roleName[account.role],goosePhoto,'馆藏 · 战国雁形尊')
   if (account.member) {
-    const documents = link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-profile-link')
+    const documents = link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-cover-link')
     documents.prepend(icon('document'))
     documents.append(icon('arrow'))
-    portrait.append(documents)
+    body.append(documents)
   }
-  const artwork = el('figure','work-profile-art')
-  const image = el('img')
-  image.src = goosePhoto
-  image.alt = ''
-  image.decoding = 'async'
-  artwork.append(image,el('figcaption','','馆藏 · 战国雁形尊'))
-  cover.append(artwork,portrait)
 
   const settings = button('账号设置',() => modal('账号设置',(dialog) => {
     const fields = [field({ name:'currentPassword',label:'当前密码',type:'password',autocomplete:'current-password',min:8,max:128 })]

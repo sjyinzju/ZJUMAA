@@ -1,0 +1,115 @@
+.work-calendar {
+  margin-block-start: .9rem;
+  font-size: .88rem;
+  font-variant-numeric: tabular-nums;
+}
+.work-calendar > .work-split { gap: .5rem; }
+.work-calendar-count { color: var(--work-muted); }
+.work-calendar select { padding-inline-end: .3rem; }
+.work-calendar .work-table-wrap { margin-block: 1.1rem 0; }
+.work-year-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: 2rem repeat(var(--work-weeks),minmax(.83rem,1fr));
+  grid-template-rows: 1.4rem repeat(7,auto);
+  gap: .22rem;
+  margin-block-start: 1rem;
+  padding: .25rem .25rem .5rem 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #b9cabc transparent;
+  scroll-padding-inline: 2.5rem .4rem;
+}
+.work-month, .work-weekdays {
+  align-self: center;
+  color: var(--work-muted);
+  font-size: .745rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+.work-weekdays {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  grid-area: 2 / 1 / -1 / 2;
+  align-self: stretch;
+  display: grid;
+  grid-template-rows: subgrid;
+  align-items: center;
+  background: var(--work-surface);
+}
+.work-weekdays span:nth-child(even) { visibility: hidden; }
+.work-calendar [data-mark='attended'] { --day-color: #57927d; }
+.work-calendar [data-mark='multiple'] { --day-color: var(--work-accent); }
+.work-calendar [data-mark='pending'] { --day-color: #c39645; }
+.work-calendar [data-mark='absent'] { --day-color: #b75d49; }
+.work-calendar [data-mark='cancelled'] { --day-color: transparent; }
+.work-calendar-cell, .work-year-legend span::before {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: .18rem;
+  background: var(--day-color, #e7ede5);
+}
+.work-calendar-cell[data-mark='cancelled'], .work-year-legend [data-mark='cancelled']::before {
+  border-color: #94a399;
+  border-style: dashed;
+}
+.work-calendar-cell {
+  inline-size: 100%;
+  cursor: pointer;
+  transition: transform 150ms var(--work-ease);
+}
+.work-calendar-cell:hover { outline: 1px solid var(--work-muted); outline-offset: 1px; }
+.work-year-grid .work-calendar-cell[aria-pressed='true'] {
+  outline: 2px solid var(--work-ink);
+  outline-offset: 1px;
+}
+.work-year-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .3rem .95rem;
+  margin-block: .5rem 1.1rem;
+  color: var(--work-muted);
+  font-size: .75rem;
+}
+.work-year-legend span { display: inline-flex; align-items: center; gap: .35rem; }
+.work-year-legend span::before { inline-size: .7rem; content: ''; }
+.work-day-live { padding-block-start: .9rem; border-block-start: 1px solid var(--work-line); }
+.work-day-detail {
+  display: grid;
+  grid-template-columns: minmax(8rem,auto) minmax(0,1fr);
+  align-items: baseline;
+  gap: .8rem 1.4rem;
+}
+.work-day-empty, .work-day-record time { color: var(--work-muted); }
+.work-day-record {
+  grid-column: 2;
+  display: grid;
+  grid-template-columns: auto auto minmax(0,1fr) auto;
+  align-items: baseline;
+  gap: .2rem 1rem;
+}
+.work-day-title { overflow-wrap: anywhere; }
+.work-day-title .work-meta { margin: .15rem 0 0; font-size: .8rem; white-space: pre-line; }
+
+@media (pointer: coarse) {
+  .work-year-grid { grid-template-columns: 2rem repeat(var(--work-weeks),minmax(1.3rem,1fr)); }
+}
+@media (max-width: 680px) {
+  .work-calendar { padding: .95rem; }
+  .work-calendar .work-actions { gap: .5rem; }
+  .work-year-legend { justify-content: flex-start; gap: .25rem .7rem; }
+  .work-day-detail { grid-template-columns: minmax(0,1fr); gap: .6rem; }
+  .work-day-record { grid-column: 1; grid-template-columns: auto 1fr auto; gap: .28rem .7rem; }
+  .work-day-title { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 365px) {
+  .work-calendar .work-button { padding-inline: .35rem; }
+  .work-calendar-count { font-size: .8rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-calendar-cell:hover { transform: scale(1.1); }
+  .work-day-detail { animation: surface-in 180ms var(--work-ease) both; }
+}

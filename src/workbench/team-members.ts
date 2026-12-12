@@ -3,7 +3,7 @@ import { canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { icon } from './icons'
-import { activityRecords } from './profile'
+import { activityRecords } from './activity-calendar'
 import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
 import { wheelField, wheelGroup } from './wheel'
 
