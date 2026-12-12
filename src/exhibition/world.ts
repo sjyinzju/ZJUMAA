@@ -6,6 +6,7 @@ import {
   DirectionalLight,
   EquirectangularReflectionMapping,
   ExtrudeGeometry,
+  Float32BufferAttribute,
   Group,
   HemisphereLight,
   Mesh,
@@ -28,8 +29,9 @@ import { loadImage, loadModel } from './assets'
 import { makePainting, upgradePainting } from './painting'
 import { stations } from './route'
 import { idle } from './idle'
+import { gilding } from './gilding'
 
-const paper = new MeshStandardMaterial({ color: 0xe6e1d5, roughness: 0.84 })
+const paper = new MeshStandardMaterial({ color: 0xdedcd1, roughness: 0.84, vertexColors: true })
 const metal = new MeshStandardMaterial({ color: 0x625443, metalness: 0.52, roughness: 0.46 })
 const bed = new MeshStandardMaterial({ color: 0x988c79, roughness: 0.89 })
 function block(w: number, h: number, d: number, radius: number, material: MeshStandardMaterial) {
@@ -68,11 +70,24 @@ function plinth(i: number) {
   const [w, h, d] = station.base
   const group = new Group()
   group.position.set(station.x, 0, station.z)
-  const body = block(w, h - 0.03, d, 0.009, paper)
-  body.position.y = (h + 0.03) * 0.5
-  const foot = block(w - 0.06, 0.036, d - 0.06, 0.004, bed)
-  foot.position.y = 0.018
-  group.add(foot, body, shade(w * 1.66, d * 1.72, 0.009))
+  const body = block(w, h - 0.08, d, 0.006, paper)
+  body.position.y = (h + 0.01) * 0.5
+  const top = block(w, 0.028, d, 0.004, paper)
+  top.position.y = h - 0.014
+  const reveal = block(w - 0.022, 0.012, d - 0.022, 0.002, metal)
+  reveal.position.y = h - 0.032
+  const foot = block(w - 0.075, 0.046, d - 0.075, 0.004, metal)
+  foot.position.y = 0.023
+  for (const slab of [body, top]) {
+    const position = slab.geometry.getAttribute('position')
+    const colors = []
+    for (let j = 0; j < position.count; j++) {
+      const value = 0.53 + 0.47 * (position.getY(j) + slab.position.y) / h
+      colors.push(value, value, value)
+    }
+    slab.geometry.setAttribute('color',new Float32BufferAttribute(colors,3))
+  }
+  group.add(foot, body, reveal, top, shade(w * 1.83, d * 1.9, 0.009))
   const shadow = shade(w * 0.88, d * 0.65, h + 0.002)
   group.add(shadow)
   group.rotation.y = station.yaw
@@ -80,8 +95,8 @@ function plinth(i: number) {
 }
 
 function lights(scene: Scene, shadows: boolean) {
-  const sky = new HemisphereLight(0xe9f0fc, 0x908271, 1.12)
-  const sun = new DirectionalLight(0xffe3b8, 2.1)
+  const sky = new HemisphereLight(0xe1eeff, 0x988773, 0.92)
+  const sun = new DirectionalLight(0xffebce, 2.32)
   sun.target.position.set(0, 0, -17)
   sun.position.set(-26, 38, 29)
   if (shadows) {
@@ -100,6 +115,7 @@ function lights(scene: Scene, shadows: boolean) {
     sun.shadow.normalBias = 0.016
   }
   scene.add(sun.target, sky, sun, new AmbientLight(0xfff5e5, 0.15))
+  return sun
 }
 
 export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wake: () => void) {
@@ -110,14 +126,32 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
   const room = new RoomEnvironment()
   const reflection = pmrem.fromScene(room, 0.035)
   scene.environment = front.environment = reflection.texture
-  scene.environmentIntensity = front.environmentIntensity = 0.63
+  scene.environmentIntensity = front.environmentIntensity = 0.41
   room.dispose()
   pmrem.dispose()
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
   renderer.shadowMap.autoUpdate = false
   lights(scene, true)
-  lights(front, false)
+  const main = lights(front, false)
+  const rim = new DirectionalLight(0xffe1a8, 0)
+  front.add(rim)
+  // The broad gallery light becomes a raking key as the exhibit leaves its stand.
+  const sunPosition = main.position.clone()
+  const key = new Vector3()
+  function focusLight(i: number, blend: number, turn: number) {
+    const s = stations[i]
+    const paper = s.kind === 'painting'
+    const stone = s.support === 'wedge'
+    const arc = paper ? 0 : Math.sin(turn * Math.PI * 2)
+    key.set(-1.35 + 0.55 * arc, 1.48, paper ? 2.4 : stone ? 0.42 : 1.15)
+    key.applyQuaternion(camera.quaternion).multiplyScalar(29).add(main.target.position)
+    main.position.lerpVectors(sunPosition, key, blend)
+    main.intensity = 2.32 + blend * (paper ? -0.93 : stone ? -0.52 : 0.95)
+    rim.position.set(1.6, 0.7 + arc * 0.5, -1.25).applyQuaternion(camera.quaternion)
+    rim.intensity = blend * (paper ? 0 : stone ? 0.82 : 3.35)
+    front.environmentIntensity = scene.environmentIntensity + blend * (paper ? 0.08 : stone ? -0.14 : 0.17)
+  }
   const supports = stations.map((_, i) => plinth(i))
   supports.forEach((p) => {
     p.group.traverse((o) => {
@@ -136,6 +170,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       home: new Vector3(s.x, s.base[1], s.z),
       size: new Vector3(),
       preview: undefined as Object3D | undefined,
+      grains: undefined as ReturnType<typeof gilding> | undefined,
       detail: undefined as Object3D | undefined,
       pending: false,
       nearby: false,
@@ -154,7 +189,8 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
       const asset = assets[i]
       fit(i, model, asset.size)
       asset.preview = model
-      asset.pivot.add(model)
+      asset.grains = gilding(model, station.span)
+      asset.pivot.add(model,asset.grains)
       mount(i, model)
     })
   })
@@ -169,6 +205,8 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     building.traverse((o) => {
       if (!(o instanceof Mesh)) return
       const m = Array.isArray(o.material) ? o.material[0] : o.material
+      if (m.transparent) m.depthWrite = false
+      if (m.map) m.map.anisotropy = Math.min(anisotropy, 8)
       o.castShadow = !m.transparent && !/water|reflection|sunlight|shadow/i.test(m.name)
       o.receiveShadow = true
     })
@@ -331,6 +369,7 @@ export function makeWorld(renderer: WebGLRenderer, camera: PerspectiveCamera, wa
     front,
     assets,
     supports,
+    focusLight,
     architecture,
     preload,
     get revision() {

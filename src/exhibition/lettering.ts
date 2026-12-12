@@ -15,6 +15,7 @@ import {
 } from 'three'
 import { exhibits } from './copy'
 import { idle } from './idle'
+import { stackedView } from './route'
 
 const fontFamily = getComputedStyle(document.documentElement).fontFamily
 
@@ -29,16 +30,17 @@ float release(vec2 p, vec2 size) {
 
 type Layout = ReturnType<typeof layout>
 function layout(width: number, height: number) {
-  const narrow = width < 700 || width / height < 0.95
+  const narrow = stackedView(width,height)
+  const compact = height < (narrow ? 735 : 630)
   const left = Math.round(width * (narrow ? 0.076 : 0.073))
-  const top = Math.round(height * (narrow ? 0.075 : 0.32))
-  const block = Math.floor(narrow ? width - left * 2 : Math.min(width * 0.33, 490))
-  const title = Math.min(narrow ? 31 : 48, Math.round(width * (narrow ? 0.076 : 0.033)))
+  const top = Math.round(height * (narrow ? 0.054 : compact ? 0.21 : 0.29))
+  const block = Math.floor(narrow ? width - left * 2 : Math.min(width * (compact ? 0.37 : 0.33), 490))
+  const title = Math.min(narrow ? 31 : 48, Math.round(width * (narrow ? 0.076 : 0.033)), height * .06)
   const body = narrow
-    ? Math.max(15, Math.min(18, width * 0.041))
-    : Math.max(17, Math.min(24, width * 0.015))
-  const leading = Math.round(body * (narrow ? 1.72 : 1.94))
-  return { left, top, block, title, body, leading, narrow }
+    ? Math.max(14, Math.min(compact ? 15 : 18, width * 0.041))
+    : Math.min(Math.max(14, height * .026),Math.max(15, Math.min(24, width * 0.015)))
+  const leading = Math.round(body * (compact ? 1.56 : narrow ? 1.72 : 1.94))
+  return { left, top, block, title, body, leading, narrow, compact }
 }
 
 function drawExhibit(index: number, size: Layout, dpr: number) {
@@ -62,7 +64,7 @@ function drawExhibit(index: number, size: Layout, dpr: number) {
     line += c
   }
   lines.push(line)
-  const bodyY = title + (narrow ? 20 : 34)
+  const bodyY = title + (size.compact ? 16 : narrow ? 20 : 34)
   const height = bodyY + lines.length * leading + 5
   el.width = Math.ceil(block * dpr)
   el.height = Math.ceil(height * dpr)
@@ -72,6 +74,9 @@ function drawExhibit(index: number, size: Layout, dpr: number) {
   const fit = Math.min(1, (block - 2) / ctx.measureText(name).width)
   if (fit < 1) font(700, Math.floor(title * fit), title * 0.035)
   ctx.fillText(name, 0, 0)
+  ctx.fillStyle = '#ddbf84'
+  ctx.fillRect(0,title+(bodyY-title)*.43,Math.round(title*1.32),1.4)
+  ctx.fillStyle = '#fff7e8'
   font(400, body, body * 0.045)
   lines.forEach((row, i) => ctx.fillText(row, 0, bodyY + i * leading))
   return { ctx, width: block, height, left: size.left, top: size.top, narrow }

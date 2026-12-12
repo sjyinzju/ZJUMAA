@@ -9,7 +9,7 @@ import './exhibitions.css'
 export function renderExhibitions(signal: AbortSignal) {
   const frame = page('展览信息')
   frame.classList.add('museum-shows')
-  const enter = link('进入数字博物馆',pageHref(),'work-button work-primary')
+  const enter = link('进入数字博物馆',pageHref('',{ exhibit:'goose' }),'work-button work-primary')
   enter.prepend(icon('museum'))
   enter.append(icon('arrow'))
   frame.querySelector('header')!.append(enter)

@@ -2,6 +2,7 @@ import { CatmullRomCurve3, Vector3 } from 'three'
 
 import { exhibits, type XYZ } from './copy'
 export const clamp = (n: number) => Math.min(1, Math.max(0, n))
+export const stackedView = (w: number, h: number) => w / h < 0.95 || w < 700 && w < h * 1.2
 export function ease(n: number) {
   n = clamp(n)
   return n * n * (3 - 2 * n)
@@ -34,6 +35,11 @@ export const entryButtonStop = entryProgress(0.225)
 export const routeScreens = Math.ceil(total) + 1
 export const quizEntrance = 1 - doorHold / total
 
+export function exhibitStop(station: typeof stations[number]) {
+  const local = station.kind === 'painting' ? 0.265 : 0.46
+  return station.start + (station.end - station.start) * local
+}
+
 const curve = (points: XYZ[]) =>
   new CatmullRomCurve3(
     points.map((p) => new Vector3(...p)),
@@ -47,8 +53,8 @@ const legs = [
   {
     from: 0,
     to: entryProgress(0.075),
-    path: curve([[-14, 3.6, 32.5], [-9, 2.9, 24], [-3.8, 2.15, 17], entrance]),
-    look: curve([[-4.6, 4.55, -0.5], [-4.1, 2.9, -0.7], doorway]),
+    path: curve([[-13, 2.65, 30.5], [-9, 2.42, 24], [-3.8, 2.15, 17], entrance]),
+    look: curve([[-4.4, 4.55, -0.5], [-4.1, 3.05, -0.7], doorway]),
   },
   {
     from: hallStart,
