@@ -99,6 +99,51 @@ function clerestory(dusk: {value:number}) {
 // Repeating pools of indirect light are registered to the 3 m glazing bays,
 // the canopy lights and the gallery tracks. No per-fixture shadow passes.
 const surfaces: Record<string,string> = {
+  'Gallery lettering': `
+    outgoingLight = diffuseColor.rgb * (.97 + .23*dusk);
+  `,
+  'Brass edge': `
+    float sheen=.5+.5*cos(2.*p.y+cameraPosition.x*.47);
+    outgoingLight += bronze*(.28 + sheen*.38);
+  `,
+  'Ink plaster': `
+    // The pendants skim down the cloth, widening towards the foot of each panel.
+    float along=abs(normalWorld.x)>.5?p.z:p.x;
+    float dx=mod(along+1.6,3.2)-1.6;
+    if (p.x>2.5) {
+      dx=abs(mod(p.x-12.+4.75,9.5)-4.75)-2.;
+      if (p.x<7.4) dx=p.x-5.25;
+    } else if (p.z< -27.5) dx=mod(p.x+12.+2.85,5.7)-2.85;
+    else if (p.x< -49.) dx=mod(p.z+20.1+3.3,6.6)-3.3;
+    else if (p.x> -10.4 && p.x< -9.9) dx=p.z+21.33;
+    else if (p.z> -10.) dx=p.x+45.;
+    float high=abs(p.y-2.77);
+    float spot=exp(-dx*dx/max(.18,2.32-.43*p.y)-.34*high*high);
+    float cove=exp(-5.*abs(4.42-p.y));
+    float weave=fract(52.982*fract(dot(p,vec3(17.07,13.12,11.09))))-.5;
+    vec3 cloth=diffuseColor.rgb*(1.+weave*.095);
+    vec3 source=mix(vec3(1.,.88,.68),vec3(1.,.74,.44),dusk);
+    vec3 wash=source*(cloth*1.78+vec3(.058,.052,.041));
+    outgoingLight = outgoingLight*.55 + cloth*(.22+.13*(1.-dusk)) +
+      wash*(spot+.25*cove+.17*exp(-.68*abs(dx)-.85*high));
+    outgoingLight *= (.52+.48*smoothstep(.02,.53,p.y))*(.78+.22*abs(normalWorld.z+normalWorld.x));
+  `,
+  'Gallery parquet': `
+    vec3 ray=reflect(normalize(p-cameraPosition),normalWorld);
+    bool scrolls=p.x>2.;
+    float beam=mod(p.x+.62,3.)-1.5;
+    float wash=exp(-beam*beam*.77-.39*pow(abs(p.z+(scrolls?46.3:24.)),2.));
+    float edge=scrolls?abs(p.z+48.5):min(abs(p.z+27.9),abs(p.x+49.1));
+    float grazing=pow(1.-clamp(ray.y,0.,1.),3.);
+    vec3 ceiling=p+ray*(5.9/max(.05,ray.y));
+    float panel=abs(mod(ceiling.x-7.+3.325,6.65)-3.325);
+    float skylight=scrolls?(1.-smoothstep(.65,2.9,panel))*(1.-smoothstep(5.,9.,abs(ceiling.z+45.))):0.;
+    float cove=exp(-1.14*edge);
+    vec3 floorLight=diffuseColor.rgb*vec3(1.,.82,.63);
+    outgoingLight = floorLight*(.89-.42*dusk+.46*wash+.58*cove+.2*float(scrolls));
+    outgoingLight += (vec3(.22,.17,.12)+floorLight)*grazing*(.46*skylight+.17*wash+.42*cove);
+    outgoingLight *= .55+.45*smoothstep(.015,.38,edge);
+  `,
   'Precast masonry': `
     float beam=abs(mod(p.x+1.5,3.)-1.5);
     float wash=exp(-beam*beam/(.3+.19*p.y)-.42*p.y);
@@ -155,6 +200,7 @@ const surfaces: Record<string,string> = {
     outgoingLight=mix(outgoingLight,sky*mix(vec3(.86,.95,1.),vec3(.08,.14,.24),dusk),.74);
     diffuseColor.a=min(1.,diffuseColor.a+.52*edge);`,
 }
+for (const cloth of ['Patina silk','Indigo silk','Cinnabar silk']) surfaces[cloth] = surfaces['Ink plaster']
 surfaces['Hall masonry'] = surfaces['Warm gallery stone']
 surfaces['Reflected courtyard'] = surfaces['Door glass']
 

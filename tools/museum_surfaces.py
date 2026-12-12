@@ -84,6 +84,20 @@ def oak():
     save_rgb("oak.jpg",np.array([107,80,56])+grain[:,:,None]*[1,.84,.71])
 
 
+def parquet():
+    # Staggered oak boards. Long grain follows the gallery and the seams do
+    # not form continuous lines across the width of the room.
+    y,x=np.indices((1024,768),dtype=np.float32)
+    board=x//32
+    joint=(y+board*379)%512
+    phase=x*.9+1.9*np.sin(y*.016+board*.9)+.54*np.sin(y*.045+x*.29)
+    wave=2.7*np.sin(phase)+2.2*np.cos(phase*.47)
+    grain=noise((1,768),6)*3+noise(x.shape,26)*3+wave
+    grain+=6*np.sin(board*17.7)+4*np.sin((y+board*379)//512*7.4)
+    grain-=23*((x%32==0)|(joint==0))
+    save_rgb("parquet.jpg",np.array([131,96,69])+grain[:,:,None]*[1,.84,.71])
+
+
 def floor():
     # Shared world-space texture covers x [-16,48], z [+2,-62].
     n=2048
@@ -252,11 +266,26 @@ def signage():
     draw.rectangle((458,39,460,122),fill=(80,83,76,255))
     img.save(OUT/"portal.png")
 
+    # Gold lettering, one row per gallery or painter. The atlas is shared by
+    # the door reveals, freestanding screens and the four painting bays.
+    labels=["制器尚象", "吴门四家", "沈周", "文徵明", "唐寅", "仇英"]
+    atlas=Image.new("RGBA",(1024,216*len(labels)))
+    draw=ImageDraw.Draw(atlas)
+    for i,name in enumerate(labels):
+        y=i*216+105
+        ink=(224,194,136,255)
+        if i<2:
+            draw.text((160,y),"展厅一" if i==0 else "展厅四",font=font.font_variant(size=69),fill=ink,anchor="mm")
+            draw.line((305,y-63,305,y+63),fill=ink,width=3)
+        draw.text((658 if i<2 else 512,y)," ".join(name),font=font.font_variant(size=143),fill=ink,anchor="mm")
+    atlas.save(OUT/"inscriptions.png")
+
 
 if __name__=="__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     masonry()
     oak()
+    parquet()
     paving()
     floor()
     leaf_spray()

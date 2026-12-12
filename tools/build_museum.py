@@ -70,6 +70,8 @@ class Museum:
             n=(b-a).cross(c-a)
             if abs(n.y)>max(abs(n.x),abs(n.z)):
                 uv=[(x/4,z/4) for x,y,z in pts]
+                if mat=="Gallery parquet":
+                    uv=[(z/3.84,x/5.12) for x,y,z in pts]
                 if mat=="Interior stone":
                     uv=[((x+16)/64,(z+62)/64) for x,y,z in pts]
                 if mat=="Portico stone":
@@ -206,6 +208,13 @@ def palette(m):
         ("Garden soil",(71,74,51),.94),
         ("Bark",(98,87,68),.9),
         ("Branches",(84,76,57),.9),
+        ("Ink plaster",(64,63,59),.93),
+        ("Patina silk",(46,77,70),.87),
+        ("Indigo silk",(53,68,86),.87),
+        ("Cinnabar silk",(103,41,37),.87),
+        ("Brass edge",(205,162,99),.38,.47),
+        ("Gallery parquet",(140,102,73),.48,0,1,"parquet.jpg"),
+        ("Gallery lettering",(231,211,143),.6,.07,1,"inscriptions.png",True),
         ("Lamp",(249,235,197),.45),
     ]:
         m.mat(*args)
@@ -291,9 +300,9 @@ def exterior(m):
     # Basin floor permits the reflection chamber to extend beneath the plaza.
     # The contact between the main pier and pool is deliberately recessed.
     b("Granite paving",-31,47,-.3,-.025,-8,-2)
-    b("Precast masonry",-34,-12.7,0,7.85,-26,-2.4)
+    b("Precast masonry",-34,-12.7,0,7.85,-8.04,-2.4)
     b("Limestone trim",-34.05,-12.65,7.78,7.92,-26.05,-2.32)
-    b("Precast masonry",-12.7,-7.5,0,7.70,-26,-7.1)
+    b("Precast masonry",-12.7,-7.5,0,7.70,-19.84,-7.1)
     b("Limestone trim",-12.7,-7.47,7.66,7.78,-26.02,-7.04)
     for x in [-12.3,-11.1,-9.9]:
         b("Bronze aluminium",x,x+1.16,0,3.60,-7.09,-7.065)
@@ -310,7 +319,7 @@ def exterior(m):
     # Gallery and academic bars rise away from the canal.
     for x0,x1,y1,z0,z1 in [(-35,-12.0,10.6,-46,-35.4),(5,47,11,-56,-35.4),
                             (-38,47,16.3,-69,-61)]:
-        b("Precast masonry",x0,x1,0,y1,z0,z1)
+        b("Precast masonry",x0,x1,6.38 if x0==5 else 0,y1,z0,z1)
         b("Limestone trim",x0,x1,y1,y1+.14,z0,z1)
         for j in range(int((x1-x0)/3.5)):
             x=x0+1+j*3.5
@@ -560,13 +569,17 @@ def walls(m):
     # Northbound passage between the southwest gallery and service core.
     b("Interior stone",-4.35,4.35,-.12,0,-29.0,-11.44)
     for x in [-4.34,4.15]:
-        b("Hall masonry",x,x+.2,0,5.65,-28.45,-11.5)
-        b("Shadow metal",x,x+.25,.0,.064,-28.45,-11.5)
+        for a,c in ([(-28.45,-25.56),(-22.54,-11.5)] if x<0 else [(-28.45,-11.5)]):
+            b("Hall masonry",x,x+.2,0,5.65,a,c)
+            b("Shadow metal",x,x+.25,.0,.064,a,c)
+            edge=x+.2 if x<0 else x-.07
+            b("Brushed alloy",edge,edge+.07,.064,.084,a,c)
+    b("Hall masonry",-4.34,-4.14,3.6,5.65,-25.56,-22.54)
+    gallery_threshold(m,-4.14,-24.05,3.02,True,0)
     b("Pale ceiling",-4.35,4.38,5.62,5.91,-28.45,-11.44)
     for x in [-3.12,3.12]:
         b("Shadow metal",x-.04,x+.04,5.19,5.25,-28.44,-11.46)
     for x in [-4.14,4.08]:
-        b("Brushed alloy",x,x+.07,.064,.084,-28.45,-11.5)
         b("Shadow metal",x,x+.07,4.98,5.24,-28.45,-11.5)
         b("Lamp",x-.006,x+.076,4.988,5.018,-28.45,-11.5)
     for z in [-12.0,-15.1,-18.2,-21.3,-24.4,-27.5]:
@@ -574,13 +587,16 @@ def walls(m):
         for x in [-3.12,3.12]:
             washer(m,x,5.19,z)
         for x in [-4.14,4.10]:
+            if x<0 and z==-24.4: continue
             b("Glazing edge",x,x+.045,.08,4.98,z-.024,z+.024)
     # Garden slot and transverse public landing; open planting is visible west.
     b("Interior stone",-14.1,15.6,-.12,0,-35.3,-28.4)
     b("Pale ceiling",-14.1,15.6,5.65,5.95,-35.26,-28.41)
     b("Hall masonry",-14.12,-4.33,0,5.66,-28.62,-28.41)
     b("Hall masonry",4.27,15.64,0,5.66,-28.62,-28.41)
-    b("Warm gallery stone",2.31,15.64,0,5.66,-35.25,-35.03)
+    for a,c,h in [(2.31,3.2,0),(3.2,6.6,3.6),(6.6,15.64,0)]:
+        b("Warm gallery stone",a,c,h,6.15,-35.25,-35.03)
+    gallery_threshold(m,4.9,-35.03,3.4,False,1)
     b("Warm gallery stone",15.47,15.73,0,5.66,-35.22,-28.44)
     for z in [-35.1,-31.9,-28.5]:
         b("Bronze aluminium",-14.1,-13.94,0,5.68,z-.04,z+.04)
@@ -612,6 +628,145 @@ def walls(m):
             washer(m,x,6.016,z)
     # The near gallery door reveal and wood doors sit off the circulation axis.
     gallery_door(m,-7.91,-57.58,3.78,3.12)
+
+
+def inscription(m,row,x,y,z,width,side=False):
+    half=width*.5
+    h=half*216/1024
+    pts=[(x,y-h,z+half),(x,y-h,z-half),(x,y+h,z-half),(x,y+h,z+half)] if side else [
+         (x-half,y-h,z),(x+half,y-h,z),(x+half,y+h,z),(x-half,y+h,z)]
+    lo,hi=1-(row+1)/6,1-row/6
+    m.face("Gallery lettering",pts,[(0,lo),(1,lo),(1,hi),(0,hi)])
+
+
+def gallery_threshold(m,x,z,span,side,row):
+    # Local +depth faces the public corridor. Both reveals have a recessed
+    # bronze edge, a line of light just inside the jamb and a timber sill.
+    def panel(mat,a,c,y0,y1,d0,d1):
+        if side: m.box(mat,x+d0,x+d1,y0,y1,z-c,z-a)
+        else: m.box(mat,x+a,x+c,y0,y1,z+d0,z+d1)
+    w=span*.5
+    for a in [-w,w-.12]:
+        panel("Shadow metal",a,a+.12,0,3.65,-.56,.08)
+        panel("Brass edge",a-.025,a+.145,0,3.66,.08,.111)
+        panel("Lamp",a-.006,a+.126,.05,3.53,-.38,-.356)
+    panel("Shadow metal",-w-.16,w+.16,3.54,4.31,-.56,.12)
+    panel("Brass edge",-w-.16,w+.16,4.297,4.335,-.56,.15)
+    panel("Lamp",-w+.12,w-.12,3.526,3.542,-.38,-.34)
+    panel("Brass edge",-w,w,.001,.012,-.5,.02)
+    inscription(m,row,x+(.125 if side else 0),3.91,z+(0 if side else .125),2.43,side)
+
+
+def gallery_one(m):
+    b=m.box
+    m.section="GalleryOne"
+    # L-shaped western gallery and its two square columns, read from L1.
+    for x0,x1,z1 in [(-49.7,-19.4,-8.05),(-19.4,-4.35,-19.85)]:
+        b("Gallery parquet",x0,x1,-.12,0,-28.45,z1)
+        b("Shadow metal",x0,x1,5.53,5.74,-28.45,z1)
+        b("Ink plaster",x0,x1,0,5.6,z1-.2,z1)
+        b("Lamp",x0,x1,5.28,5.31,z1-.27,z1-.2)
+    b("Ink plaster",-19.6,-19.4,0,5.6,-19.85,-8.06)
+    b("Ink plaster",-49.7,-49.44,0,5.6,-28.45,-8.05)
+    b("Ink plaster",-49.7,-4.34,0,5.6,-28.4,-28.18)
+    for x in [-39.9,-29.9]:
+        b("Ink plaster",x-.49,x+.49,0,5.56,-18.55,-17.55)
+        b("Brass edge",x-.508,x+.508,.075,.106,-18.56,-17.54)
+        for k in range(11):
+            a=x-.47+.09*k
+            b("Oiled oak",a,a+.043,.12,5.53,-18.61,-18.55)
+    for z in [-26.82,-24.05,-21.22,-15.72,-10.41]:
+        right=-4.35 if z < -20 else -19.6
+        b("Bronze aluminium",-49.45,right,4.68,4.78,z-.04,z+.04)
+        for x in range(-48,int(right),3):
+            m.rod("Shadow metal",(x,4.73,z),(x,5.55,z),.021)
+            washer(m,x,4.68,z)
+    for j in range(6):
+        x=-12-5.7*j
+        # Recessed bays, ribs and a thin line of reflected light at floor level.
+        b("Patina silk",x-2.52,x+2.52,.13,4.61,-28.18,-27.89)
+        b("Shadow metal",x-2.58,x+2.58,0,.13,-28.18,-27.84)
+        b("Lamp",x-2.5,x+2.5,.094,.11,-27.84,-27.822)
+        for edge in [x-2.47,x+2.47]:
+            b("Brass edge",edge-.013,edge+.013,.14,4.62,-27.9,-27.856)
+        for k in range(8):
+            a=x-3.1+.074*k
+            b("Bronze aluminium",a,a+.04,0,4.62,-28.18,-27.76)
+        b("Shadow metal",x-2.62,x+2.62,4.58,4.72,-28.18,-27.52)
+        b("Lamp",x-2.4,x+2.4,4.562,4.58,-27.66,-27.62)
+    # A title screen to the left of the through-aisle, and return walls
+    # for the bell and the stone fragment at the bend in the gallery.
+    b("Ink plaster",-10.32,-9.92,0,4.45,-22.76,-19.91)
+    inscription(m,0,-9.91,2.15,-21.33,2.58,True)
+    b("Brass edge",-9.93,-9.905,.11,.14,-22.76,-19.91)
+    b("Patina silk",-49.44,-49.14,.1,4.61,-23.43,-16.83)
+    b("Lamp",-49.14,-49.11,.09,.11,-23.43,-16.83)
+    for a in [-23.42,-16.84]:
+        b("Brass edge",-49.15,-49.11,.1,4.61,a,a+.02)
+    for end in [-27.9,-16.7]:
+        # Timber screens flank the bell. Slatted seats face the columns.
+        for j in range(19):
+            a=end+j*.192
+            b("Oiled oak",-49.4,-49.29,0,4.62,a,a+.058)
+        for j in range(6):
+            x=-49.04+j*.094
+            b("Oiled oak",x,x+.079,.406,.485,end+.31,end+3.22)
+        for a in [end+.54,end+2.94]:
+            b("Bronze aluminium",-49.04,-48.48,0,.41,a,a+.09)
+        b("Lamp",-49.245,-49.22,4.56,4.594,end,end+3.52)
+    b("Ink plaster",-48.7,-40.5,0,4.56,-9.48,-9.2)
+    b("Lamp",-48.6,-40.6,.08,.105,-9.5,-9.47)
+    for x in [-46.6,-43.4]:
+        b("Brass edge",x,x+.03,.08,4.56,-9.51,-9.47)
+    for j in range(20):
+        x=-40.5+.145*j
+        b("Oiled oak",x,x+.075,0,4.56,-9.48,-9.2)
+
+
+def gallery_four(m):
+    b=m.box
+    m.section="GalleryFour"
+    b("Gallery parquet",2.5,52,-.13,0,-54.9,-35.3)
+    b("Ink plaster",2.5,52,0,6.2,-54.9,-54.7)
+    b("Ink plaster",51.8,52,0,6.2,-54.9,-35.22)
+    b("Ink plaster",15.64,52,0,6.2,-35.4,-35.2)
+    b("Pale ceiling",2.5,52,6.12,6.38,-54.9,-35.24)
+    # Seven long roof lights in the plan. Opal diffusers sit inside deep
+    # reveals with transverse glazing bars, above the four paired displays.
+    for i in range(7):
+        x=7+6.65*i
+        b("Lamp",x-1,x+1,6.07,6.1,-51.4,-38.6)
+        for a in [x-1,x+1]:
+            b("Limestone trim",a-.06,a+.06,5.74,6.13,-51.4,-38.6)
+        for k in range(9):
+            z=-51.4+k*1.6
+            b("Brushed alloy",x-1,x+1,6.012,6.07,z-.03,z+.03)
+    for z in [-46.3,-41.6]:
+        b("Shadow metal",2.5,51.8,4.66,4.72,z-.04,z+.04)
+        for x in range(4,51,3):
+            m.rod("Shadow metal",(x,4.71,z),(x,6.12,z),.016)
+            washer(m,x,4.66,z)
+    b("Cinnabar silk",3.12,7.38,0,4.48,-48.93,-48.51)
+    inscription(m,1,5.25,2.07,-48.496,3.6)
+    for i in range(4):
+        center=12+9.5*i
+        cloth=["Patina silk","Indigo silk","Cinnabar silk","Patina silk"][i]
+        b(cloth,center-4.22,center+4.22,0,4.48,-48.92,-48.52)
+        b("Shadow metal",center-4.26,center+4.26,0,.11,-48.58,-48.466)
+        b("Brass edge",center-4.26,center+4.26,.11,.134,-48.58,-48.464)
+        b("Oiled oak",center-4.24,center+4.24,4.42,4.55,-48.94,-48.33)
+        b("Lamp",center-4.17,center+4.17,4.4,4.42,-48.41,-48.37)
+        inscription(m,2+i,center,1.69,-48.5,1.51)
+        for x in [center-4.13,center-.76,center+.76,center+4.13]:
+            b("Brass edge",x-.009,x+.009,.13,4.42,-48.53,-48.494)
+        for side in [-2,2]:
+            x=center+side
+            washer(m,x,4.66,-46.3)
+        for k in range(7):
+            z=-40.75+.085*k
+            b("Oiled oak",center-1.75,center+1.75,.407,.49,z,z+.075)
+        for x in [center-1.47,center+1.47]:
+            b("Shadow metal",x-.06,x+.06,0,.41,-40.78,-40.15)
 
 
 def source_view(scene):
@@ -652,10 +807,12 @@ def build():
         palette(m)
         exterior(m)
         walls(m)
+        gallery_one(m)
+        gallery_four(m)
         m.finalize()
         source_view(scene)
         # Write only this scene and its linked geometry/images to the editable file.
-        source=ROOT/"source/museum.blend"
+        source=ROOT/"source/halls/museum.blend"
         source.parent.mkdir(parents=True, exist_ok=True)
         bpy.data.libraries.write(str(source),{scene},compress=True,fake_user=True)
         target=ROOT/"public/models/museum.glb"
