@@ -524,9 +524,18 @@ export function startExhibition(root: HTMLElement, hero: HTMLElement, entranceMe
     window.scrollTo({ top: progress * scrollRange, behavior: 'instant' })
   }
 
-  const interrupt = () => { travel = undefined }
-  window.addEventListener('wheel',interrupt,{passive:true})
-  window.addEventListener('touchstart',interrupt,{passive:true})
+  root.addEventListener('wheel', (event) => {
+    if (!event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY) return
+    if (event.target instanceof Element && event.target.closest('dialog, .tour-list')) return
+    // Keep scrollY as the single timeline. Limit a large wheel impulse to half
+    // the shortest lift, without changing touch travel or chapter navigation.
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? h : 1
+    const distance = MathUtils.clamp(event.deltaY * unit * .75, -.35 * h, .35 * h)
+    travel = undefined
+    event.preventDefault()
+    window.scrollBy({top:distance,behavior:'instant'})
+  }, {passive:false})
+  root.addEventListener('touchstart',() => { travel = undefined },{passive:true})
   enter.addEventListener('click', () => scrollToStage(entryButtonStop))
   window.addEventListener(
     'scroll',
