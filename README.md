@@ -1,6 +1,6 @@
 # ZJUMAA · 浙江大学艺术与考古博物馆
 
-向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。继续入馆，可沿门厅和长廊欣赏十件青铜器、碑刻与书画，拖动旋转器物，并参与馆中问答。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
+向下滚动或点击「走进历史」，可在正门左侧看到馆情、展览与账号入口。门厅左箭头进入展厅一「制器尚象」，右箭头进入展厅四「吴门四家」。继续滚动默认进一厅。两厅各有八件展品，可拖动旋转器物、纵览画心，或从展品目录换厅。[公开展馆](https://sjyinzju.github.io/ZJUMAA/)
 
 工作台支持游客注册和账号管理。三类账号共用登录页，可输入用户名、姓名或六位 UID。同名时使用 UID。志愿者可以报名考核、导览及坐班，查阅个人记录和团队知识库，并维护自己的文档。管理员可以审核账号、维护成员档案和团队知识库、发布活动及登记结果。[注册](https://sjyinzju.github.io/ZJUMAA/register) · [登录](https://sjyinzju.github.io/ZJUMAA/login)
 
@@ -39,7 +39,7 @@ DEV_ORIGIN=http://localhost:5173
 | 路径 | 用途 |
 | --- | --- |
 | `src/portal/`、`src/main.ts` | 门户菜单、会话与站内路由 |
-| `src/exhibition/`、`src/documents/` | 三维路线、粒子效果、馆中问答和文档布局 |
+| `src/exhibition/`、`src/documents/` | 双厅路线、文物鉴赏、粒子效果和文档布局 |
 | `src/workbench/`、`shared/` | 账号、个人中心、活动、团队、云文档及接口类型 |
 | `server/`、`database/migrations/` | Fastify API、权限校验、数据服务和 PostgreSQL 迁移 |
 | `public/`、`tools/` | 网站资产和制作脚本 |
