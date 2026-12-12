@@ -86,6 +86,11 @@ def body_maps():
     u,v=np.meshgrid(np.linspace(0,1,w),np.linspace(0,1,h))
     dorsal=np.exp(-((v-.5)/.23)**4)
     cast=(height-122)*.78
+    # The angular UV meridians converge at the breast. Fade out the stamped
+    # pattern before the pole so the scallops keep their scale.
+    tip=np.clip((u-.012)/.098,0,1)
+    cast*=tip
+    height=122+(height-122)*tip
     arr+=np.stack((dorsal*19+cast,dorsal*14+cast,dorsal*4+cast),-1)
     # The lateral view keeps the fine hatching and the tail scales in one
     # focus plane. Keep their spacing and remove the broad gallery reflection.
@@ -114,8 +119,15 @@ def body_maps():
     rough=np.asarray(ImageOps.grayscale(grain),dtype=float)-80
     etched=np.asarray(ImageOps.grayscale(color),dtype=float)-np.asarray(ImageOps.grayscale(color).filter(ImageFilter.GaussianBlur(2.5)),float)
     height=(1-alpha)*height+alpha*(122+etched*.9)
-    grain_height=np.uint8(np.clip(height+rough*.65,0,255))
+    # Chased lines follow the curvature of the chest, wearing out towards the belly.
+    chest=np.clip((.46-u)*8,0,1)*np.clip((.288-np.abs(v-.5))*19,0,1)*(1-alpha)
+    height+=chest*tip*(np.asarray(relief,dtype=float)-122)*.58
+    grain_height=np.uint8(np.clip(height+rough*.48*tip,0,255))
     normals(Image.fromarray(grain_height).filter(ImageFilter.GaussianBlur(.55)),3.8).save(OUT/"body-normal.jpg",quality=91)
+    # Worn bronze reflects more than the dark oxides caught in the incisions.
+    wear=np.clip((rough*.74+cast*.66+etched*.41+12*dorsal)/45,-1,1)
+    orm=np.stack((np.full_like(wear,255),127-42*wear,149+53*wear),axis=-1)
+    Image.fromarray(orm.astype("uint8")).resize((1024,640),Image.Resampling.LANCZOS).save(OUT/"body-finish.jpg",quality=91)
     grain.resize((720,512)).save(OUT/"bronze.jpg",quality=90)
     neck=Image.new("L",(768,512),123)
     draw=ImageDraw.Draw(neck)
@@ -219,6 +231,19 @@ def surface_detail(im,name,contrast=.65):
     im.save(OUT/(name+".jpg"),quality=94)
 
 
+def bronze_finish(image, name, roughness, metal):
+    """Pack the burnished and oxidised areas into glTF's green and blue channels."""
+    rgb=np.asarray(image,dtype=np.float32)
+    worn=(rgb.mean(axis=2)-rgb.mean())/78
+    oxide=(rgb[:,:,1]-.5*(rgb[:,:,0]+rgb[:,:,2]))/24
+    wear=np.clip(worn-oxide,-1,1)
+    packed=np.empty_like(rgb,dtype=np.uint8)
+    packed[:,:,0]=255
+    packed[:,:,1]=np.round(255*(roughness-.13*wear))
+    packed[:,:,2]=np.round(255*(metal+.22*wear))
+    Image.fromarray(packed).save(OUT/(name+"-finish.jpg"),quality=90,subsampling=0)
+
+
 def jue_maps():
     # This is the straight-walled jue. The swelling vessel in 5932/5935 has a
     # different lip, boss and pillar cap. Its decoration is kept off this object.
@@ -232,13 +257,26 @@ def jue_maps():
     original=sample_patch((521,461,676,543)).resize((512,310))
     arr=np.asarray(original,float)
     broad=np.asarray(original.filter(ImageFilter.GaussianBlur(17)),float)
-    plain=Image.fromarray(np.uint8(np.clip((arr-broad)*.82+(broad-broad.mean(axis=(0,1)))*.32+[82,79,66],0,255)))
+    # The narrow strap is the sharpest region of the photograph. Carry only
+    # its fine mineral texture over the out-of-focus areas of the same metal.
+    strap=sample_patch((425,177,449,235))
+    flecks=np.asarray(strap,float)-np.asarray(strap.filter(ImageFilter.GaussianBlur(2)),float)
+    flecks=np.concatenate((flecks,flecks[:,::-1]),axis=1)
+    flecks=np.concatenate((flecks,flecks[::-1]),axis=0)
+    def mineral_grain(width,height):
+        y,x=np.mgrid[:height,:width]
+        return flecks[(.92*y+.39*x+21*np.sin(x/47)).astype(int)%flecks.shape[0],
+                      (.92*x-.39*y+19*np.cos(y/35)).astype(int)%flecks.shape[1]]
+    detail=mineral_grain(*original.size)
+    plain=Image.fromarray(np.uint8(np.clip((arr-broad)*.82+(broad-broad.mean(axis=(0,1)))*.32+
+                                          detail*.62+[76,72,59],0,255)))
     tile=Image.new("RGB",(plain.width*2,plain.height*2))
     for x in range(2):
         for y in range(2):
             p=ImageOps.mirror(plain) if x else plain
             tile.paste(ImageOps.flip(p) if y else p,(plain.width*x,plain.height*y))
     surface_detail(tile,"jue-cast",.83)
+    bronze_finish(tile,"jue-cast",.57,.45)
     # Cavity occlusion increases gradually toward the narrow floor. The map
     # runs around each inner ring and remains independent of the gallery light.
     lining=tile.resize((1280,512),Image.Resampling.LANCZOS)
@@ -262,7 +300,7 @@ def jue_maps():
     face=sample_patch((0,0,910,991)).resize((1820,1982),Image.Resampling.LANCZOS)
     source=np.asarray(face,float)
     neutral=np.asarray(face.filter(ImageFilter.GaussianBlur(32)),float)
-    cast_detail=(source-neutral)*.9+(neutral-[96,86,68])*.68+[91,80,61]
+    cast_detail=(source-neutral)*.82+(neutral-[96,86,68])*.33+[78,72,55]
     # Preserve green and blue deposits under the rim and at the foot roots.
     chroma=source-source.mean(axis=2,keepdims=True)
     cast_detail+=.22*(chroma-[7,2,-9])
@@ -270,7 +308,7 @@ def jue_maps():
     pen.paste(raised.resize((350,312),Image.Resampling.LANCZOS),(1000,468))
     mask_height=np.asarray(pen.filter(ImageFilter.GaussianBlur(1.2)),float)
     def registered(name,left,right,upper,lower):
-        w=1792; ht=400
+        w=2304; ht=480
         phi=np.linspace(0,2*np.pi,w,endpoint=False)[None,:]
         depth=np.linspace(0,1,ht)[:,None]
         u=.5+.49*np.cos(phi)
@@ -290,12 +328,23 @@ def jue_maps():
         observed=cast_detail[py,px]*(1-cover[:,:,None])+cast_detail[py,alt]*cover[:,:,None]
         visibility=np.clip(.45-1.55*np.sin(phi),0,1)[...,None]
         fallback=np.asarray(tile.resize((w,ht),Image.Resampling.LANCZOS),float)
-        data=np.clip(observed*visibility+fallback*(1-visibility),0,255)
+        # Local occlusion at the two cast joints of the ribbon handle.
+        if name!="jue-band":
+            joint=.30 if name=="jue-neck" else .63
+            distance=((u-.46)/.11)**2+((depth-joint)/.245)**2
+            observed*=1-.48*np.exp(-distance)[:,:,None]
+        data=np.clip((observed+.64*mineral_grain(w,ht))*visibility+fallback*(1-visibility),0,255)
         photo_map=Image.fromarray(np.uint8(data))
         g=ImageOps.grayscale(photo_map)
         grain=np.asarray(g,float)-np.asarray(g.filter(ImageFilter.GaussianBlur(3)),float)
-        d=128+grain*.92+(mask_height[py,px]-128)*visibility[:,:,0]*(1-cover)
+        relief=(mask_height[py,px]-128)*visibility[:,:,0]*(1-cover)
+        if name=="jue-band":
+            # Match the physical relief to the very same photograph projection as the pigment.
+            ridges=Image.fromarray(np.uint8(np.clip(5*relief,0,255)))
+            np.save(OUT/"jue-relief.npy",np.asarray(ridges.filter(ImageFilter.GaussianBlur(3))))
+        d=128+grain*1.34+relief*.76
         normals(Image.fromarray(np.uint8(np.clip(d,0,255))).filter(ImageFilter.GaussianBlur(.8)),2.8).save(OUT/(name+"-normal.jpg"),quality=92)
+        bronze_finish(photo_map,name,.56,.48)
         photo_map.save(OUT/(name+".jpg"),quality=93)
     registered("jue-neck",(40,316),(877,686),
                [(40,77),(67,51),(108,40),(151,43),(212,61),(278,94),(342,137),
@@ -321,7 +370,8 @@ def jue_maps():
         c=np.asarray(image,float)
         b=np.asarray(image.filter(ImageFilter.GaussianBlur(24)),float)
         tone=np.tensordot(b,[.26,.56,.18],axes=1)[:,:,None]
-        c=(c-b)*.92+(b-b.mean(axis=(0,1)))*.56+[88,82,66]+.22*(b-tone-[7,2,-9])
+        c=(c-b)*.81+(b-b.mean(axis=(0,1)))*.16+[72,68,56]+.22*(b-tone-[7,2,-9])
+        c+=.4*mineral_grain(*image.size)
         surface_detail(Image.fromarray(np.uint8(np.clip(c,0,255))),name,1.2)
     rectify("jue-strap",[(162,435,482),(206,408,456),(265,401,435),
             (337,402,429),(380,410,438),(420,426,449),(471,461,487)])
@@ -350,14 +400,31 @@ def chunyu_maps():
     surface_detail(tile,"chunyu-cast",.95)
     # The rounded shoulder retains olive oxidation. The narrow groove beneath
     # the outward lip is deeply shadowed even under diffuse illumination.
-    wall=tile.resize((1792,768),Image.Resampling.LANCZOS)
+    wall=tile.resize((2048,896),Image.Resampling.LANCZOS)
     h=np.linspace(.80,0,wall.height)
     value=np.interp(h,[0,.035,.28,.46,.55,.62,.694,.727,.747,.763,.784,.8],
                       [.75,.92,.99,.91,.89,1.04,1.02,.82,.54,.60,.90,.95])
     green=np.exp(-((h-.625)/.072)**2)
+    # Register olive, red and charcoal deposits on the front shoulder. Subtract
+    # the broad gallery reflection before sampling along the circular section.
+    source=np.asarray(ref,float)
+    broad=np.asarray(ref.filter(ImageFilter.GaussianBlur(17)),float)
+    detail=source-broad
+    tint=broad-broad.mean(axis=2,keepdims=True)
+    phi=np.linspace(0,2*np.pi,wall.width,endpoint=False)[None,:]
+    heights=[0,.16,.35,.456,.511,.578,.61,.665,.69,.73,.794]
+    r=np.interp(h,heights,[161,174,199,227,278,309,312,304,292,248,242])[:,None]
+    y=np.interp(h,heights,[1286,1166,1018,947,899,863,837,806,794,758,729])[:,None]
+    px=(667+r*np.cos(phi)).astype(int)
+    py=(y-43*(1+np.sin(phi))).astype(int)
+    frontal=np.clip(-np.sin(phi)*1.7-.28,0,1)
+    weight=frontal*np.interp(h,[0,.06,.4,.54,.63,.704,.735],[0,.5,.78,.93,1,.8,0])[:,None]
+    deposit=detail[py,px]*.83+(tint[py,px]-[6,1,-7])*.58
     rgb=np.asarray(wall,float)*value[:,None,None]
-    rgb+=green[:,None,None]*np.array([1.1,3.6,-1.9])
-    surface_detail(Image.fromarray(np.uint8(np.clip(rgb,0,255))),"chunyu-wall",.96)
+    rgb+=green[:,None,None]*np.array([1.1,4.1,-1.9])+deposit*weight[:,:,None]
+    patina=Image.fromarray(np.uint8(np.clip(rgb,0,255)))
+    surface_detail(patina,"chunyu-wall",1.34)
+    bronze_finish(patina,"chunyu-wall",.49,.56)
     tiger=np.asarray(tile,float)*[.65,.64,.62]
     Image.fromarray(np.uint8(np.clip(tiger,0,255))).save(OUT/"tiger-bronze.jpg",quality=92)
     head=ref.crop((387,465,934,740)).resize((984,495),Image.Resampling.LANCZOS)
