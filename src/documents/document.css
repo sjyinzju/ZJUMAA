@@ -90,7 +90,7 @@
 .document-outline a:hover,
 .document-outline a[aria-current] {
   border-color: var(--document-accent);
-  background: #eee6d8;
+  background: var(--work-wash);
   color: var(--document-accent);
 }
 
@@ -109,7 +109,7 @@
 }
 
 .document-article h1 {
-  font-family: Museum, 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
+  font-family: var(--museum-serif);
   font-size: clamp(2.05rem, 4.5vw, 3.4rem);
 }
 

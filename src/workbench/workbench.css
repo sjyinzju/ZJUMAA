@@ -1,10 +1,10 @@
 .work-site, .work-dialog {
   --work-bg: #eef0eb;
   --work-surface: #fbfcf8;
-  --work-ink: #172e2a;
+  --work-ink: var(--museum-ink);
   --work-muted: #52655d;
   --work-line: #d9dfd6;
-  --work-accent: #1a493d;
+  --work-accent: var(--museum-accent);
   --work-clay: #963e2d;
   --work-wash: #e2ebe2;
   --work-rail: #142f2a;

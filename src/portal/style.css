@@ -13,8 +13,9 @@
 :root {
   --museum-serif: Museum, 'Noto Serif SC', 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
   --museum-paper: #f7f4ed;
-  --museum-ink: #262c29;
-  --museum-accent: #943c2c;
+  --museum-ink: #172e2a;
+  --museum-accent: #1a493d;
+  --museum-gold: #95733b;
   --site-bar-height: 4rem;
   font-family: var(--museum-serif);
   color: var(--museum-ink);
@@ -44,7 +45,7 @@ button, a {
 }
 #portal-hero {
   position: fixed;
-  top: clamp(1.5rem, 10vh, 7rem);
+  top: clamp(1.5rem, 8vh, 7rem);
   left: clamp(1.25rem, 7.3vw, 10rem);
   right: 1.25rem;
   color: var(--museum-ink);
@@ -61,12 +62,12 @@ button, a {
 .hero-mark span:first-child {
   width: 2rem;
   height: 2px;
-  background: var(--museum-accent);
+  background: var(--museum-gold);
 }
 #portal-hero h1 {
   margin: .28em 0 .43em;
-  font-size: clamp(1.8rem, 4.5vw, 4.65rem);
-  letter-spacing: -.017em;
+  font-size: clamp(1.8rem, min(4.5vw,7.25vh), 4.65rem);
+  letter-spacing: .01em;
   line-height: 1.18;
 }
 #approach {
@@ -76,7 +77,7 @@ button, a {
   min-height: 2.75rem;
   padding: 0;
   border: 0;
-  border-bottom: 1px solid var(--museum-accent);
+  border-bottom: 1px solid var(--museum-gold);
   background: none;
   color: var(--museum-ink);
   font: inherit;
@@ -122,7 +123,15 @@ button, a {
   cursor: pointer;
 }
 #portal-nav :is(a, button) span:last-child {
-  color: var(--museum-accent);
+  color: var(--museum-gold);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(#approach, #portal-nav a, #portal-nav button) span:last-child {
+    transition: transform .32s cubic-bezier(.22,.82,.25,1);
+  }
+  :is(#approach, #portal-nav a, #portal-nav button):is(:hover,:focus-visible) span:last-child {
+    transform: translateX(.4rem);
+  }
 }
 #portal-nav :is(a, button):hover,
 #portal-nav button {
