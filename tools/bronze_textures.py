@@ -85,7 +85,7 @@ def body_maps():
     arr=np.asarray(grain,dtype=float)
     u,v=np.meshgrid(np.linspace(0,1,w),np.linspace(0,1,h))
     dorsal=np.exp(-((v-.5)/.23)**4)
-    cast=(height-122)*.78
+    cast=(height-122)*.92
     # The angular UV meridians converge at the breast. Fade out the stamped
     # pattern before the pole so the scallops keep their scale.
     tip=np.clip((u-.012)/.098,0,1)
@@ -97,7 +97,7 @@ def body_maps():
     wing=photo("5924",3000).crop((900,420,2790,1020))
     pixels=np.asarray(wing,dtype=np.float32)
     broad=np.asarray(wing.filter(ImageFilter.GaussianBlur(20)),dtype=np.float32)
-    wing=np.clip(109+(pixels-broad)*.94+(broad-125)*.26+[10,5,-9],0,255)
+    wing=np.clip(103+(pixels-broad)*1.08+(broad-125)*.16+[12,5,-12],0,255)
     marks=[0,.12,.29,.5,.68,.82,1]
     inner=[(374,172),(388,190),(455,209),(536,225),(635,251),(737,270),(904,279)]
     outer=[(334,213),(356,240),(446,265),(544,286),(625,318),(733,294),(904,285)]
@@ -110,18 +110,20 @@ def body_maps():
     axes=list(zip(*inner));far=list(zip(*outer))
     xx=np.uint16(3*((1-s)*np.interp(m,marks,axes[0])+s*np.interp(m,marks,far[0]))-900)
     yy=np.uint16(3*((1-s)*np.interp(m,marks,axes[1])+s*np.interp(m,marks,far[1]))-420)
-    band=wing[yy,xx]*[.92,.91,.87]
+    band=wing[yy,xx]*[.94,.91,.86]
     alpha=np.clip(20*np.minimum(across,1-across),0,1)*np.clip(34*np.minimum(m,1-m),0,1)
     alpha*=.46+.54*np.clip(m/.36,0,1)
     arr=arr*(1-alpha[:,:,None])+band*alpha[:,:,None]
+    # Dark oxidation along the blunt return of the tail, below the worn lip.
+    arr*=1-(.44*np.clip((u-.901)*19,0,1)*np.exp(-((abs(v-.5)-.245)/.105)**4))[:,:,None]
     color=Image.fromarray(np.uint8(np.clip(arr,0,255)))
     color.save(OUT/"body.jpg",quality=91)
     rough=np.asarray(ImageOps.grayscale(grain),dtype=float)-80
     etched=np.asarray(ImageOps.grayscale(color),dtype=float)-np.asarray(ImageOps.grayscale(color).filter(ImageFilter.GaussianBlur(2.5)),float)
-    height=(1-alpha)*height+alpha*(122+etched*.9)
+    height=(1-alpha)*height+alpha*(122+etched*1.32)
     # Chased lines follow the curvature of the chest, wearing out towards the belly.
     chest=np.clip((.46-u)*8,0,1)*np.clip((.288-np.abs(v-.5))*19,0,1)*(1-alpha)
-    height+=chest*tip*(np.asarray(relief,dtype=float)-122)*.58
+    height+=chest*tip*(np.asarray(relief,dtype=float)-122)*.92
     grain_height=np.uint8(np.clip(height+rough*.48*tip,0,255))
     normals(Image.fromarray(grain_height).filter(ImageFilter.GaussianBlur(.55)),3.8).save(OUT/"body-normal.jpg",quality=91)
     # Worn bronze reflects more than the dark oxides caught in the incisions.
@@ -141,7 +143,7 @@ def body_maps():
     real=photo("5919",2300).crop((1188,505,1432,648))
     high=np.asarray(real,dtype=float)-np.asarray(real.filter(ImageFilter.GaussianBlur(7)),float)
     detail=np.tile(high,(4,4,1))[:512,:768]
-    img=np.asarray(stonegrain(neck.size),dtype=float)+(n-123)[:,:,None]*.53+detail*.48
+    img=np.asarray(stonegrain(neck.size),dtype=float)+(n-123)[:,:,None]*.81+detail*.32
     Image.fromarray(np.uint8(np.clip(img+[18,13,3],0,255))).save(OUT/"neck.jpg",quality=90)
     relief=Image.fromarray(np.uint8(np.clip(n+detail.mean(axis=2)*.7,0,255)))
     normals(relief.filter(ImageFilter.GaussianBlur(.6)),4.5).save(OUT/"neck-normal.jpg",quality=92)

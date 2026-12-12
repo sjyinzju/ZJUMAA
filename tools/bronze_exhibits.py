@@ -8,6 +8,7 @@ from math import cos, sin, pi, sqrt, radians
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 ROOT = Path(__file__).resolve().parents[1]
 MAPS = ROOT / ".cache/bronze/maps"
@@ -124,17 +125,21 @@ def xloft(name,rows,mat,number=40,sides=40):
 
 
 def foot(name, side, mat):
-    levels=[(0,.00,.202,.122),(.016,-.008,.211,.13),(.035,-.012,.194,.128),
-            (.056,.016,.143,.102),(.083,.048,.088,.074),(.12,.064,.05,.054),
-            (.19,.071,.044,.045),(.27,.072,.048,.049),(.34,.065,.074,.071),(.4,.065,.094,.079)]
+    levels=[(0,.00,.184,.119),(.011,-.008,.19,.13),(.025,-.008,.187,.128),
+            (.039,.015,.143,.094),(.06,.047,.083,.063),(.092,.072,.047,.045),
+            (.17,.081,.036,.04),(.25,.094,.044,.047),(.315,.097,.061,.059),
+            (.38,.089,.102,.074),(.46,.081,.105,.075)]
     rings=[]
-    for z,x,rad,width in levels:
+    zs=np.linspace(0,.46,48)
+    for z,(x,rad,width) in zip(zs,profile(levels,zs)):
         row=[]
-        for a in np.linspace(0,2*pi,48,endpoint=False):
+        for a in np.linspace(0,2*pi,64,endpoint=False):
             tow=max(0,-cos(a))
-            scallop=1+.16*cos(6*a)*tow*max(0,1-z/.06)
-            toe=rad*cos(a)*scallop*(1+.18*tow*max(0,1-z/.080))
-            row.append((.10+x+toe,side*.25+width*sin(a)*scallop,z*(1-.22*tow)))
+            web=tow*max(0,1-z/.076)**2
+            scallop=1+.11*cos(8*a)*web
+            toe=rad*cos(a)*scallop*(1+.29*web)
+            row.append((.1+x+toe,side*(.252-.10*toe)+width*sin(a)*(1+.44*web),
+                        z*(1-.19*web+.13*web*cos(8*a))))
         rings.append(row)
     return surface(name,rings,mat)
 
@@ -164,46 +169,62 @@ def goose():
     rows=[(-.82,.025,.67,.77),(-.795,.16,.54,.94),(-.71,.32,.43,1.085),
           (-.55,.445,.355,1.175),(-.32,.522,.304,1.214),(-.02,.542,.282,1.203),
           (.27,.515,.292,1.16),(.54,.465,.335,1.09),(.75,.39,.416,1.00),
-          (.94,.302,.535,.94),(1.075,.226,.685,.917),(1.14,.175,.793,.927),
-          (1.155,.156,.841,.929)]
+          (.94,.32,.546,.937),(1.05,.28,.67,.916),(1.114,.255,.783,.924),
+          (1.141,.231,.836,.929),(1.155,.206,.84,.93)]
     # Raise the two folded wings from the casting itself, along the registered
     # boundaries of the photographed band. Keep the finer barbs in the normal map.
     rings=[]
-    xs=np.linspace(rows[0][0],rows[-1][0],164)
+    xs=np.linspace(rows[0][0],rows[-1][0],184)
     for x,(w,low,high) in zip(xs,profile(rows,xs)):
         t=np.clip(((x-xs[0])/(xs[-1]-xs[0])-.115)/.875,0,1)
         spread=sin(pi*t)**.6
         inner=.055+.04*t+.017*spread
         width=.024+.119*spread
         ring=[]
-        for angle in np.linspace(-pi,pi,160,endpoint=False):
+        tail=np.clip((x-.94)/.20,0,1)
+        tail=tail*tail*(3-2*tail)
+        for angle in np.linspace(-pi,pi,224,endpoint=False):
             s=(abs(angle)/(2*pi)-inner)/width
             offset=0
             if 0<s<1:
                 arch=sin(pi*s)**.45
-                # Broad taper, three rounded overlapping flight feathers and a rolled rim.
-                offset=spread*arch*(.011+.008*sin(3*pi*s)**2+.008*s**4)
-            ring.append((x,(w+offset)*sin(angle),(high+low)/2+((high-low)/2+offset)*cos(angle)))
+                fan=sin(pi*min(1,t/.68))**.6
+                rib=sin(pi*(3.8*s+.18*t))
+                offset=spread*arch*(.011+fan*(.012*abs(rib)**.65-.005*(1-rib**2)**5)+.009*s**5)
+            # The photographed tip has a broad, slightly scooped top and nearly
+            # vertical edge. Round its corners as the elliptical sections flatten.
+            sy,cz=sin(angle),cos(angle)
+            power=1-.54*tail
+            y=(w+offset)*np.sign(sy)*abs(sy)**power
+            z=(high+low)/2+((high-low)/2+offset)*np.sign(cz)*abs(cz)**power
+            ring.append((x-tail*.047*sy**2,y,z+tail*.021*sy**2))
         rings.append(ring)
     body=surface("Goose · ovoid vessel with raised folded wings",rings,flank,reverse=True)
+    # The thick oxidised return is dull even in the strongly lit rear view.
+    body.data.materials.append(material("Goose · tail return",(.061,.048,.03),.38,.79))
+    body.data.polygons[-1].material_index=1
     # Map the two end faces onto undecorated bronze instead of stretching the entire wing.
     uv=body.data.uv_layers.active.data
     for cap in body.data.polygons[-2:]:
+        cap.use_smooth=False
         for loop in cap.loop_indices:
             v=body.data.vertices[body.data.loops[loop].vertex_index].co
             uv[loop].uv=(.54+v.y*.46,.09+(v.z-.8)*.43)
+    # The small projection under the upturned tail appears in both rear views.
+    xloft("Goose · underside boss",[(1.051,.008,.70,.712),(1.067,.022,.671,.721),
+          (1.088,.02,.666,.702),(1.1,.01,.671,.685)],cast,12,18)
     def back(x,y):
         w,low,high=profile(rows,[x])[0]
         return (low+high)/2+(high-low)/2*sqrt(max(0,1-(y/w)**2))
     # Close-fitting hatch crown and its incised margin, following the actual back.
     lid_rings=[]
     ang=np.linspace(0,2*pi,96,endpoint=False)
-    for fraction in [*np.linspace(.005,.96,14),.985,1]:
+    for fraction in [*np.linspace(.001,.94,18),.967,.98,.99,1]:
         ring=[]
         for a in ang:
             x=.12+.51*fraction*np.sign(cos(a))*abs(cos(a))**.85
             y=.205*fraction*np.sign(sin(a))*abs(sin(a))**.78*(1-.13*cos(a))
-            ring.append((x,y,back(x,y)+.012+.008*(1-fraction**2)-.01*fraction**45))
+            ring.append((x,y,back(x,y)+.014+.008*(1-fraction**2)-.012*fraction**62))
         lid_rings.append(ring)
     lid=surface("Goose · removable dorsal lid",lid_rings,neckmat,reverse=True,caps=False)
     # Planar lid UV preserves the scale feathers across its face.
@@ -243,14 +264,14 @@ def goose():
         foot("Goose · webbed foot",side,cast)
     # Both fittings have broad cast cheeks rather than round wire sections.
     for x in (-.25,.34):
-        z=back(x,0)-.003
+        z=back(x,0)+.006
         arch=[]
         for a in np.linspace(0,pi,35):
-            arch.append([(x+(.064+.018*cos(t))*cos(a),.029*sin(t),
-                          z+(.072+.018*cos(t))*sin(a)) for t in np.linspace(0,2*pi,20,endpoint=False)])
+            arch.append([(x+(.063+.021*cos(t))*cos(a),.031*sin(t),
+                          z+(.071+.021*cos(t))*sin(a)-.013*cos(a)) for t in np.linspace(0,2*pi,28,endpoint=False)])
         surface("Goose · cast lid loop",arch,cast)
-    z=back(-.25,0)+.07
-    loose=[(-.274+.077*cos(a),.058*sin(a)-.040,z+.022*cos(a)) for a in np.linspace(0,2*pi,49)]
+    z=back(-.25,0)+.048
+    loose=[(-.25+.062*cos(a),.075*sin(a)-.069,z+.017*sin(a)) for a in np.linspace(0,2*pi,65)]
     ring_path("Goose · articulated ring",loose,.013,edge)
     return Matrix.Scale(.13,4) @ Matrix.Rotation(radians(32),4,"Z")
 
@@ -582,12 +603,12 @@ def chunyu():
     bpy.ops.object.join()
     remesh=torso.modifiers.new("Unify casting","REMESH")
     remesh.mode="VOXEL"
-    remesh.voxel_size=.00215
+    remesh.voxel_size=.00163
     smooth=torso.modifiers.new("Soften joints","SMOOTH")
     smooth.factor=.57
     smooth.iterations=3
     simplify=torso.modifiers.new("Retain the scrolls and thin the broad surfaces","DECIMATE")
-    simplify.ratio=.45
+    simplify.ratio=.35
     for mod in [remesh,smooth,simplify]:
         bpy.ops.object.modifier_apply(modifier=mod.name)
     torso.data.materials.clear()
@@ -658,6 +679,34 @@ def ge():
     return Matrix.Rotation(radians(-7),4,"Y")
 
 
+def casting_occlusion(objects):
+    """Short-range visibility at the feet, handle, lid and other cast joints."""
+    verts=[]; faces=[]
+    for obj in objects:
+        base=len(verts)
+        verts.extend(v.co.copy() for v in obj.data.vertices)
+        faces.extend(tuple(base+i for i in f.vertices) for f in obj.data.polygons)
+    tree=BVHTree.FromPolygons(verts,faces)
+    # A cosine-weighted hemisphere in the tangent space of each vertex.
+    samples=[]
+    for j in range(20):
+        u=(j+.5)/20
+        samples.append(Vector((sqrt(u)*cos(2.4*j),sqrt(u)*sin(2.4*j),sqrt(1-u))))
+    for obj in objects:
+        data=obj.data
+        data.update()
+        ao=data.color_attributes.new(name="Casting occlusion",type="BYTE_COLOR",domain="POINT")
+        for v in data.vertices:
+            origin=v.co+v.normal*.00009
+            rotation=v.normal.to_track_quat("Z","Y")
+            shadow=0
+            for ray in samples:
+                d=tree.ray_cast(origin,rotation@ray,.023)[3]
+                if d is not None: shadow+=(1-d/.023)**2
+            value=1-.78*shadow/len(samples)
+            ao.data[v.index].color=(value,value,value,1)
+
+
 def build(key,builder):
     window=bpy.context.window_manager.windows[0]
     original=window.scene
@@ -675,9 +724,12 @@ def build(key,builder):
             low=min(v.co.z for obj in scene.objects for v in obj.data.vertices)
             for obj in scene.objects:
                 obj.data.transform(Matrix.Translation((0,0,-low)))
+            if key in ("goose","jue","chunyu"):
+                casting_occlusion(scene.objects)
             bpy.data.libraries.write(str(SOURCE/(key+".blend")),{scene},fake_user=True,compress=True)
             result=bpy.ops.export_scene.gltf(filepath=str(PUBLIC/(key+".glb")),
-                export_format="GLB",use_active_scene=True,export_cameras=False,export_lights=False,export_animations=False)
+                export_format="GLB",use_active_scene=True,export_vertex_color="ACTIVE",
+                export_cameras=False,export_lights=False,export_animations=False)
             print(key,len(scene.objects),"mesh parts",result)
     finally:
         window.scene=original
