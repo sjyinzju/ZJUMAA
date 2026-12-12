@@ -246,6 +246,53 @@ def bronze_finish(image, name, roughness, metal):
     Image.fromarray(packed).save(OUT/(name+"-finish.jpg"),quality=90,subsampling=0)
 
 
+def gallery_maps():
+    # Flatten the broad lighting, retaining local mineral colour and incisions.
+    def patina(patch,tone,name):
+        diffuse=np.asarray(patch,float)
+        ambient=np.asarray(patch.filter(ImageFilter.GaussianBlur(21)),float)
+        softened=tone+(diffuse-ambient)*.88+(ambient-ambient.mean(axis=(0,1)))*.28
+        image=Image.fromarray(np.uint8(np.clip(softened,8,220)))
+        surface_detail(image,name,.98)
+        bronze_finish(image,name,.52,.50)
+
+    # IMG_5935 gives one clear eye and the adjoining scrolls. Mirror the
+    # half-mask around the centre ridge. Keep the dark underside undecorated.
+    flank=photo("5935",2188)
+    half=flank.crop((75,1212,1293,2688)).resize((512,640),Image.Resampling.LANCZOS)
+    mask=Image.new("RGB",(1024,640))
+    mask.paste(half);mask.paste(ImageOps.mirror(half),(512,0))
+    patina(mask,[105,88,70],"jia-mask")
+    post=photo("5934",2188).crop((1107,1080,1375,1680))
+    patina(post,[117,103,77],"jia-post")
+    patina(flank.crop((612,2412,1164,2784)),[81,76,61],"jia-metal")
+
+    # The Met, 61053, open access. Front and back are rectified separately.
+    # Exclude the catalogue number at the bottom and suppress the shadows of
+    # the projecting bosses, which are modelled on the casting.
+    folder=ROOT/"source/halls"
+    faces=Image.new("RGB",(1536,960))
+    for i,(file,cx,top,base) in enumerate([("DP154556",388,470,870),("DP154557",375,478,881)]):
+        image=Image.open(folder/(file+".jpg")).convert("RGB")
+        y,x=np.indices((960,768),dtype=np.float32)
+        t=y/959
+        u=(x/767-.5)*2
+        px=cx+u*(145+t*22)
+        py=top+(base-top-29)*t+u*u*(52*t-11)
+        # Bronze between the raised rows supplies the metal under each boss.
+        rgb=np.asarray(image)[np.int32(py*image.height/1000),np.int32(px*image.width/750)]
+        # Tile a strip of the undecorated centre field at native resolution.
+        center=int(cx*image.width/750)
+        strip=np.asarray(image.crop((center-43,1068,center+43,1848)))
+        bronze=np.tile(np.concatenate((strip,strip[:,::-1]),axis=1),(2,5,1))[:960,:768]
+        for row in [.156,.407,.651]:
+            alpha=np.clip(5-abs(t-row)*73,0,1)*np.clip((abs(u)-.24)*18,0,1)
+            rgb=np.uint8(rgb*(1-alpha[:,:,None])+bronze*alpha[:,:,None])
+        faces.paste(Image.fromarray(rgb),(768*i,0))
+    patina(faces,[77,72,65],"bell")
+    patina(image.crop((779,250,882,731)),[82,76,68],"bell-shaft")
+
+
 def jue_maps():
     # This is the straight-walled jue. The swelling vessel in 5932/5935 has a
     # different lip, boss and pillar cap. Its decoration is kept off this object.
@@ -513,6 +560,7 @@ def ge_maps():
 if __name__=="__main__":
     OUT.mkdir(parents=True,exist_ok=True)
     body_maps()
+    gallery_maps()
     sword_map()
     jue_maps()
     chunyu_maps()

@@ -356,6 +356,146 @@ def curved_path(points,steps=8):
     return path+[pts[-1]]
 
 
+def gallery_metal(name,scale=None):
+    mat=material(name,(.13,.095,.06),.5,.52,name+".jpg",name+"-normal.jpg",scale)
+    patinated_finish(mat,name+"-finish.jpg")
+    return mat
+
+
+def jia():
+    """Lobed tripod. Shoulder, eye bosses and trumpet posts from IMG_5932–5935."""
+    metal=gallery_metal("jia-metal",4.5)
+    mask=gallery_metal("jia-mask")
+    post=gallery_metal("jia-post")
+    cavity=material("Jia · interior",(.059,.045,.034),.37,.65)
+    angles=np.linspace(0,2*pi,192,endpoint=False)
+    level=[(.21,.108,.025),(.245,.188,.052),(.31,.245,.047),(.393,.278,.036),
+           (.464,.276,.028),(.521,.251,.021),(.56,.207,.006),(.57,.198,.002)]
+    zs=np.linspace(.21,.57,73)
+    rings=[]
+    for z,(r,amplitude) in zip(zs,profile(level,zs)):
+        row=[]
+        for a in angles:
+            lobe=3*(a+pi/2)
+            delta=abs((lobe+pi)%(2*pi)-pi)
+            # Low central flange and two rounded oblong eyes on each lobe.
+            rim=.008*np.exp(-(delta/.092)**2-((z-.414)/.114)**4)
+            eye=((delta-1.06)/.5)**4+((z-.334)/.037)**4
+            radius=r+amplitude*cos(lobe)+rim+.016*np.exp(-eye)-.005*np.exp(-eye*27)
+            row.append((radius*cos(a),radius*sin(a),z))
+        rings.append(row)
+    body=surface("Jia · three masks",rings,mask,caps=False)
+    layer=body.data.uv_layers.active.data
+    for v in layer:
+        h,u=v.uv
+        v.uv=(3*u-.75,h)
+    surface("Jia · underside",[[(.006*cos(a),.006*sin(a),.228) for a in angles],rings[0]],metal,caps=False)
+    for i in range(3):
+        a=-pi/2+i*2*pi/3
+        foot=[(0,.021,.24),(.006,.025,.24),(.10,.031,.219),(.18,.05,.203),
+              (.224,.069,.187),(.261,.088,.162),(.301,.092,.155)]
+        levels=[]
+        for z,(r,d) in zip(np.linspace(0,.34,31),profile(foot,np.linspace(0,.34,31))):
+            levels.append((z,r,r,d*cos(a),d*sin(a)))
+        upright("Jia · tapered foot",levels,metal,40)
+    # Turn the neck back inside the rim to give the mouth a true open edge.
+    upright("Jia · flaring neck",[(z,r,r,0,0) for z,r in [
+        (.567,.2),(.57,.204),(.578,.204),(.58,.199),(.588,.201),(.62,.205),(.65,.218),(.67,.231),
+        (.69,.256),(.695,.26),(.701,.26),(.705,.255),(.705,.241),(.697,.234)]],metal,144,False)
+    upright("Jia · inner wall",[(z,r,r,0,0) for z,r in [
+        (.697,.234),(.673,.214),(.634,.192),(.60,.185),(.565,.183),
+        (.52,.211),(.44,.224),(.345,.2),(.282,.115),(.265,.004)]],cavity,96,False)
+    for x in (-.239,.239):
+        upright("Jia · pillar",[(z,r,r,x,0) for z,r in [(.694,.021),(.708,.02),(.777,.016),(.794,.021)]],metal,36)
+        cap=upright("Jia · decorated post",[(z,r,r,x,0) for z,r in [
+            (.783,.037),(.786,.045),(.791,.046),(.796,.042),(.82,.033),(.846,.028),
+            (.872,.025),(.888,.026),(.893,.032),(.897,.032),(.9,.029)]],post,72)
+        uv=cap.data.uv_layers.active.data
+        for poly in cap.data.polygons[:-2]:
+            for j in poly.loop_indices:
+                z=cap.data.vertices[cap.data.loops[j].vertex_index].co.z
+                uv[j].uv=(uv[j].uv.y*6,(z-.783)/.117)
+    # Broad handle with a radiused rectangular section.
+    path=curved_path([(0,.189,.649),(0,.315,.632),(0,.385,.573),
+                      (0,.384,.469),(0,.319,.395),(0,.227,.368)],10)
+    strap=[]
+    for i,c in enumerate(path):
+        tangent=(path[min(i+1,len(path)-1)]-path[max(0,i-1)]).normalized()
+        normal=Vector((1,0,0)).cross(tangent)
+        strap.append([c+Vector((x,0,0))+normal*y for x,y in [
+            (-.034,.013),(.034,.013),(.041,.007),(.041,-.007),(.034,-.013),
+            (-.034,-.013),(-.041,-.007),(-.041,.007)]])
+    surface("Jia · loop handle",strap,metal)
+    return Matrix.Scale(.39,4) @ Matrix.Rotation(radians(38),4,"Z")
+
+
+def yongzhong():
+    """Long bell, based on The Met 61053. Front and reverse have independent UVs."""
+    bronze=gallery_metal("bell-shaft",7)
+    cast=gallery_metal("bell")
+    inside=material("Bell · inner casting",(.051,.045,.037),.39,.72)
+    angles=np.linspace(0,2*pi,160,endpoint=False)
+    def section(a,t,offset=0):
+        rx=.1285-.017*t+offset
+        depth=.084-.014*t+offset
+        return Vector((rx*cos(a),depth*sin(a)*(1-.34*cos(a)**2),
+                       t*.348+.046*sin(a)**2*(1-t)))
+    # Rounded lip, lenticular cross section and a continuous arched sound bow.
+    levels=sorted(set([*np.linspace(0,1,73),.003,.007,.994,.997]))
+    rings=[]
+    for t in levels:
+        rim=-.0014*max(0,1-min(t,1-t)/.006)
+        bead=sum(.0012*np.exp(-((t-c)/.006)**2) for c in [.29,.42,.53,.66,.77,.9])
+        rings.append([section(a,t,rim+bead) for a in angles])
+    shell=surface("Yongzhong · raised friezes",rings,cast,caps=False)
+    layer=shell.data.uv_layers.active.data
+    for poly in shell.data.polygons:
+        front=poly.center.y<0
+        for j in poly.loop_indices:
+            h,u=layer[j].uv
+            x=cos(u*2*pi)
+            layer[j].uv=(.25+.249*x if front else .75-.249*x,h)
+    cavity=[rings[0]]+[
+        [section(a,t,offset) for a in angles] for t,offset in [
+            (0,-.005),(.004,-.007),(.18,-.008),(.55,-.008),(.97,-.009)]]
+    cavity.append([(.001*cos(a),.001*sin(a),.339) for a in angles])
+    surface("Yongzhong · sound cavity",cavity,inside,reverse=True,caps=False)
+    surface("Yongzhong · crown",[rings[-1]]+[
+        [(r*p.x,r*p.y,.348+.002*(1-r)) for p in rings[-1]] for r in [.94,.55,.06]],bronze,caps=False)
+    bosses=[]
+    for sign in [-1,1]:
+        for a in [.42,.78,1.13,pi-1.13,pi-.78,pi-.42]:
+            for h in [.37,.61,.85]:
+                center=section(a*sign,h)
+                n=Vector((.58*cos(a),sign*sin(a),.056)).normalized()
+                u=Vector((0,0,1)).cross(n).normalized()
+                v=n.cross(u)
+                rows=[]
+                for d,r in [(-.003,.012),(.001,.012),(.002,.010),(.004,.009),
+                            (.014,.007),(.016,.0074),(.017,.006),(.0175,.003)]:
+                    rows.append([center+n*d+(u*cos(b)+v*sin(b))*r for b in angles[::8]])
+                bosses.append(surface("Yongzhong · mei",rows,bronze))
+    bpy.ops.object.select_all(action="DESELECT")
+    for obj in bosses: obj.select_set(True)
+    bpy.context.view_layer.objects.active=bosses[0]
+    bpy.ops.object.join()
+    upright("Yongzhong · suspension collar",[(z,r,r,0,0) for z,r in [
+        (.345,.034),(.352,.034),(.354,.032),(.382,.032),(.388,.039),(.395,.043),
+        (.408,.043),(.415,.041),(.421,.034),(.425,.034),(.427,.031)]],bronze)
+    stem_finish=bronze.copy()
+    del stem_finish["patina_uv_scale"]
+    stem=upright("Yongzhong · octagonal stem",[(z,r,r,0,0) for z,r in [
+        (.424,.032),(.428,.033),(.43,.032),(.607,.027),(.61,.026)]],stem_finish,8)
+    # Each of the eight narrow facets carries a full-length strip of ornament.
+    uv=stem.data.uv_layers.active.data
+    for face in stem.data.polygons[:-2]:
+        face.use_smooth=False
+        for j in face.loop_indices:
+            z=stem.data.vertices[stem.data.loops[j].vertex_index].co.z
+            uv[j].uv=(uv[j].uv.y*8,(z-.424)/.186)
+    return Matrix.Rotation(radians(-14),4,"Z")
+
+
 def jue():
     cast=material("Jue · excavation patina",(.13,.12,.08),.39,.59,"jue-cast.jpg","jue-cast-normal.jpg",2.1)
     motif=material("Jue · surviving mask band",(.13,.12,.08),.49,.56,"jue-band.jpg","jue-band-normal.jpg")
@@ -724,9 +864,10 @@ def build(key,builder):
             low=min(v.co.z for obj in scene.objects for v in obj.data.vertices)
             for obj in scene.objects:
                 obj.data.transform(Matrix.Translation((0,0,-low)))
-            if key in ("goose","jue","chunyu"):
+            if key in ("goose","jue","chunyu","jia","yongzhong"):
                 casting_occlusion(scene.objects)
-            bpy.data.libraries.write(str(SOURCE/(key+".blend")),{scene},fake_user=True,compress=True)
+            folder=SOURCE/"halls" if key in ("jia","yongzhong") else SOURCE
+            bpy.data.libraries.write(str(folder/(key+".blend")),{scene},fake_user=True,compress=True)
             result=bpy.ops.export_scene.gltf(filepath=str(PUBLIC/(key+".glb")),
                 export_format="GLB",use_active_scene=True,export_vertex_color="ACTIVE",
                 export_cameras=False,export_lights=False,export_animations=False)
@@ -742,6 +883,8 @@ def build(key,builder):
 if __name__=="__main__":
     SOURCE.mkdir(exist_ok=True);PUBLIC.mkdir(parents=True,exist_ok=True)
     build("goose",goose)
+    build("jia",jia)
+    build("yongzhong",yongzhong)
     build("sword",sword)
     build("jue",jue)
     build("chunyu",chunyu)

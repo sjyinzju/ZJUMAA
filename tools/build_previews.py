@@ -28,9 +28,14 @@ def import_exhibit(path):
             obj.parent = parent
     meshes = [obj for obj in objects if obj.type == 'MESH']
     faces = sum(len(obj.data.polygons) for obj in meshes)
+    # A proportional budget alone collapses the separate posts, strap and
+    # narrow collar before the close-up mesh has arrived.
+    minimum = 140 if path.stem in ("jia","yongzhong") else 30
     for obj in meshes:
         count = len(obj.data.polygons)
-        target = max(30, round(1450 * count / max(1, faces)))
+        target = max(minimum, round(1450 * count / max(1, faces)))
+        if obj.name.startswith("Yongzhong · mei"):
+            target = max(target, 36 * 28)
         if count <= target:
             continue
         decimate = obj.modifiers.new("Distant silhouette", 'DECIMATE')
