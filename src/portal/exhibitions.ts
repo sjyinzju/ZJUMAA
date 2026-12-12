@@ -1,3 +1,4 @@
+import { halls } from '../exhibition/copy'
 import { api } from '../workbench/api'
 import { museumCover } from '../workbench/cover'
 import { icon } from '../workbench/icons'
@@ -9,7 +10,7 @@ import './exhibitions.css'
 export function renderExhibitions(signal: AbortSignal) {
   const frame = page('展览信息')
   frame.classList.add('museum-shows')
-  const enter = link('进入数字博物馆',pageHref('',{ exhibit:'goose' }),'work-button work-primary')
+  const enter = link('进入数字博物馆',pageHref('',{ hall:'foyer' }),'work-button work-primary')
   enter.prepend(icon('museum'))
   enter.append(icon('arrow'))
   frame.querySelector('header')!.append(enter)
@@ -23,7 +24,14 @@ export function renderExhibitions(signal: AbortSignal) {
     const details = link('查看展览',show.href,'work-cover-link')
     details.setAttribute('aria-label','查看展览 · ' + show.title)
     details.append(icon('arrow'))
-    body.append(details)
+    const hall = halls.find(h => show.title.includes(h.title))
+    if (hall) {
+      const visit = link('进入' + hall.label,pageHref('',{ hall:String(hall.id) }),'work-cover-link')
+      visit.prepend(icon('museum'))
+      const actions = el('div','show-actions')
+      actions.append(details,visit)
+      body.append(actions)
+    } else body.append(details)
     frame.append(cover)
   }
   const official = link('馆方当前展览','https://zjumaa.zju.edu.cn/dqzl/list.htm','work-text-link')

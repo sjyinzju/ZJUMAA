@@ -21,7 +21,9 @@
 .museum-shows .work-cover-art::after {
   background: linear-gradient(90deg, var(--work-rail), #142f2ac9 12%, transparent 58%);
 }
-.museum-shows .work-cover-link::after { content: ''; position: absolute; inset: 0; }
+.museum-shows .show-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.museum-shows .show-actions a + a { position: relative; }
+.museum-shows .work-cover-link:first-child::after { content: ''; position: absolute; inset: 0; }
 .museum-shows .work-cover:has(:focus-visible) { outline: 3px solid var(--work-accent); outline-offset: 3px; }
 .museum-shows > .work-text-link { display: flex; align-items: center; gap: .4rem; width: fit-content; margin-inline-start: auto; }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
