@@ -50,7 +50,6 @@ export function readRoute(url = new URL(location.href)) {
     if (id === 'knowledge' && key && (detail === 'folder' || detail === 'document')) params.set(detail, key)
     if (id === 'knowledge' && detail === 'mine') params.set('view', 'mine')
     if (id === 'team' && (detail === 'review' || detail === 'activities')) params.set('view', detail)
-    if (id === 'team' && detail === 'activities' && key) params.set('activity', key)
     if (id === 'team' && detail === 'members' && key) params.set('member', key)
   }
   return { id, page, params, href: pageHref(id, params) }

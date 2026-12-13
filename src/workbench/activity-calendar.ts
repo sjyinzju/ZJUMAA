@@ -1,12 +1,19 @@
 import './activity-calendar.css'
 import { activityNames, type Activity } from '../../shared/workbench'
-import { attendanceName, button, displayDate, el, localDate, registrationName, rowsTable } from './ui'
+import { periods, shanghaiTime, weekdays } from '../../shared/schedule'
+import { attendanceName, button, el, registrationName, rowsTable } from './ui'
 
-const weekdays = ['周一','周二','周三','周四','周五','周六','周日']
 const marks = {
   attended: '参加 1 次', multiple: '参加多次', pending: '待登记', absent: '缺席', cancelled: '已取消',
 }
-const dayKey = (iso: string) => localDate(iso).slice(0,10)
+const dayKey = (iso: string) => shanghaiTime(iso).slice(0,10)
+
+function activityTime(item: Activity) {
+  const time = shanghaiTime(item.startsAt).slice(11)
+  if (item.type === 'assessment') return time
+  const period = periods[time < '12:00' ? 0 : 1]
+  return item.type === 'duty' ? period.name : `${period.start}–${period.end}`
+}
 
 function status(record: Activity) {
   if (record.attendance === 'attended' || record.attendance === 'absent') return record.attendance
@@ -26,7 +33,7 @@ function dayDetail(date: string, records: Activity[]) {
   if (!records.length) detail.append(el('span','work-day-empty','当天暂无活动记录'))
   for (const item of records) {
     const row = el('div','work-day-record')
-    const time = el('time','',localDate(item.startsAt).slice(11))
+    const time = el('time','',activityTime(item))
     time.dateTime = item.startsAt
     const name = el('div','work-day-title',item.title)
     if (item.result) name.append(el('p','work-meta',item.result))
@@ -124,7 +131,7 @@ function calendar(year: number, entries: Map<string,Activity[]>, selected: strin
 
 function activityTable(records: Activity[]) {
   return rowsTable(['活动','类别','时间','报名','参与情况','结果'], records.map(record => [record.title,
-    activityNames[record.type], displayDate(record.startsAt), record.registration ? registrationName[record.registration] : '—',
+    activityNames[record.type], `${dayKey(record.startsAt)} ${activityTime(record)}`, record.registration ? registrationName[record.registration] : '—',
     record.attendance ? attendanceName[record.attendance] : '—', record.result || '—']), '本年度暂无活动记录','活动记录')
 }
 

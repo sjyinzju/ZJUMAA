@@ -18,9 +18,9 @@ export const registrationChoiceFields = [
 export type RegistrationChoiceField = typeof registrationChoiceFields[number]['name']
 export type RegistrationOptions = Record<RegistrationChoiceField, string[]>
 
-export const activityTypes = ['assessment', 'guide', 'duty'] as const
+export const activityTypes = ['guide', 'duty'] as const
 export type ActivityType = typeof activityTypes[number]
-export const activityNames = { assessment: '考核', guide: '导览', duty: '坐班' }
+export const activityNames = { assessment: '考核', guide: '导览岗', duty: '坐班' }
 export const memberStatuses = ['formal', 'intern'] as const
 export type MemberStatus = typeof memberStatuses[number]
 export const registrationStatuses = ['registered', 'cancelled'] as const
@@ -57,28 +57,18 @@ export interface Account {
 
 export interface Activity {
   id: string
-  type: ActivityType
+  type: keyof typeof activityNames
   title: string
-  description: string
-  location: string
   startsAt: string
-  endsAt: string | null
-  signupUntil: string | null
-  published: boolean
   registration: typeof registrationStatuses[number] | null
   attendance: typeof attendances[number] | null
   result: string | null
-  count?: number
 }
 
-export interface Registration {
-  uid: string
-  name: string
-  department: string
-  cohort: string
-  status: typeof registrationStatuses[number]
-  attendance: typeof attendances[number]
-  result: string
+export interface Registration extends Pick<Member,'uid' | 'name' | 'department' | 'cohort' | 'enabled'> {
+  status: Activity['registration']
+  attendance: Activity['attendance']
+  result: Activity['result']
 }
 
 export interface DocumentContent {

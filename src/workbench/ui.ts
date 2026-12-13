@@ -9,8 +9,6 @@ export const registrationName = { registered: '已报名', cancelled: '已取消
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
 
 export const displayDate = (date: string | null) => date ? dateFormat.format(new Date(date)) : '—'
-export const localDate = (date: string | null) => date ? new Date(Date.parse(date) + 8 * 3600000).toISOString().slice(0,16) : ''
-export const fromLocalDate = (value: string) => value ? new Date(`${value}+08:00`).toISOString() : null
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag)

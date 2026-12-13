@@ -1,18 +1,18 @@
 import './team.css'
-import { activityNames, activityTypes, attendances, registrationStatuses, type Activity, type ImportSummary, type Member, type RegistrationApplication, type Registration, type RosterIssue } from '../../shared/workbench'
+import { activityNames, activityTypes, type ActivityType, type ImportSummary, type Member, type RegistrationApplication, type RosterIssue } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { icon } from './icons'
 import { memberDetails, memberList } from './team-members'
-import { attendanceName, button, confirmAction, displayDate, el, field, fromLocalDate, link, localDate, message, modal, operationButton, operationTable, page, registrationName, roleName, value, workForm } from './ui'
-import { wheelField, wheelGroup } from './wheel'
+import { button, confirmAction, displayDate, el, field, link, message, modal, operationButton, operationTable, page, roleName, workForm } from './ui'
+import { activitySheet } from './activities'
 
 interface Team {
   members: Member[]
   pending: RegistrationApplication[]
   rejected: RegistrationApplication[]
   issues: RosterIssue[]
-  summary: { type: Activity['type']; activities: number; registered: number; attended: number }[]
+  summary: { type: ActivityType; activities: number; registered: number; attended: number }[]
   allowImport: boolean
 }
 
@@ -27,12 +27,6 @@ function frameAt(selected: string) {
   }
   frame.append(tabs)
   return frame
-}
-
-function state(text: string, tone: 'accent' | 'warning' | 'muted') {
-  const tag = el('span','work-tag',text)
-  tag.dataset.tone = tone
-  return tag
 }
 
 function approve(item: RegistrationApplication, members: Member[], changed: () => void) {
@@ -125,80 +119,12 @@ function review(frame: HTMLElement, data: Team, ctx: WorkbenchContext, changed: 
   frame.append(pending,issues,rejected)
 }
 
-function activityForm(dialog: HTMLDialogElement, activity: Activity | undefined, changed: () => void) {
-  return workForm([
-    wheelField('type','活动类别',Object.entries(activityNames),activity?.type ?? activityTypes[0]),
-    field({ name:'title',label:'标题',value:activity?.title,max:120 }),
-    field({ name:'description',label:'活动说明',type:'textarea',value:activity?.description,required:false,max:4000 }),
-    field({ name:'location',label:'地点',value:activity?.location,max:180 }),
-    field({ name:'startsAt',label:'开始时间（北京时间）',type:'datetime-local',value:localDate(activity?.startsAt ?? null) }),
-    field({ name:'endsAt',label:'结束时间',type:'datetime-local',required:false,value:localDate(activity?.endsAt ?? null) }),
-    field({ name:'signupUntil',label:'报名截止',type:'datetime-local',required:false,value:localDate(activity?.signupUntil ?? null) }),
-    wheelField('published','发布状态',[['false','草稿'],['true','已发布']],String(activity?.published ?? true)),
-  ],'保存活动',async (data) => {
-    await api(activity ? `team/activities/${activity.id}` : 'team/activities',{ method:activity ? 'PUT' : 'POST',data:{
-      type:value(data,'type'),title:value(data,'title'),description:value(data,'description'),location:value(data,'location'),
-      startsAt:fromLocalDate(value(data,'startsAt')),endsAt:fromLocalDate(value(data,'endsAt')),signupUntil:fromLocalDate(value(data,'signupUntil')),
-      published:value(data,'published') === 'true',
-    } })
-    dialog.close()
-    changed()
-  })
-}
-
-function registrationForm(dialog: HTMLDialogElement, activity: string, row: Registration, changed: () => void) {
-  return workForm([
-    wheelGroup(
-      wheelField('status','报名状态',registrationStatuses.map((status)=>[status,registrationName[status]]),row.status),
-      wheelField('attendance','参与情况',attendances.map((status)=>[status,attendanceName[status]]),row.attendance),
-    ),
-    field({name:'result',label:'结果与备注',type:'textarea',required:false,value:row.result,max:1000}),
-  ],'保存记录',async (data)=>{
-    await api(`team/activities/${activity}/registrations/${row.uid}`,{method:'PUT',data:{
-      status:value(data,'status'),attendance:value(data,'attendance'),result:value(data,'result'),
-    }})
-    dialog.close()
-    changed()
-  })
-}
-
-async function teamActivities(ctx: WorkbenchContext, id: string | undefined, changed: () => void) {
-  const frame = frameAt('activities')
-  const section = el('section','work-section')
-  const heading = el('div','work-split')
-  section.append(heading)
-  if (id) {
-    const list = await api<Registration[]>(`team/activities/${encodeURIComponent(id)}/registrations`,{signal:ctx.signal})
-    heading.append(el('h2','','报名与参与记录'))
-    section.append(operationTable(['UID','姓名','部门','报名','参与情况','结果'],list.map((row)=>[row.uid,row.name,row.department,
-      state(registrationName[row.status],row.status === 'registered' ? 'accent' : 'muted'),
-      state(attendanceName[row.attendance],row.attendance === 'attended' ? 'accent' : row.attendance === 'pending' ? 'warning' : 'muted'),row.result || '—',
-      button('登记',() => modal(`登记 ${row.name}`,(dialog) => registrationForm(dialog,id,row,changed)),'work-button work-small'),
-    ]),'暂无报名记录'))
-    frame.append(link('返回活动管理',pageHref('team',{ view:'activities' }),'work-team-back work-text-link'),section)
-    return frame
-  }
-  const list = await api<Activity[]>('team/activities',{ signal:ctx.signal })
-  const create = button('新建活动',() => modal('新建活动',(dialog) => activityForm(dialog,undefined,changed)),'work-button work-primary')
-  create.prepend(icon('plus'))
-  heading.append(el('h2','','志愿活动'),create)
-  section.append(operationTable(['活动','类别','开始时间','发布状态','报名名单'],list.map((row) => {
-    const registrations = link(`${row.count ?? 0} 人`,pageHref('team',{ view:'activities',activity:row.id }),'work-text-link')
-    registrations.setAttribute('aria-label',`查看${row.title}的报名名单，${row.count ?? 0} 人`)
-    const edit = button('编辑',() => modal(`编辑活动 · ${row.title}`,(dialog) => activityForm(dialog,row,changed)),'work-button work-small')
-    edit.setAttribute('aria-label',`编辑活动 ${row.title}`)
-    return [row.title,activityNames[row.type],displayDate(row.startsAt),state(row.published ? '已发布' : '草稿',row.published ? 'accent' : 'muted'),registrations,edit]
-  }),'暂无活动，创建后可在这里查看报名。'))
-  frame.append(section)
-  return frame
-}
-
 export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
   const changed = () => ctx.go(currentHref(),true)
   const member = params.get('member')
   const view = params.get('view')
   if (member) return memberDetails(frameAt(''),member,ctx)
-  if (view === 'activities') return teamActivities(ctx,params.get('activity') ?? undefined,changed)
+  if (view === 'activities') return activitySheet(ctx,frameAt('activities'),true)
   const data = await api<Team>('team',{signal:ctx.signal})
   const frame = frameAt(view === 'review' ? 'review' : '')
   if (view === 'review') review(frame,data,ctx,changed)
@@ -207,7 +133,7 @@ export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
     for (const type of activityTypes) {
       const item = data.summary.find((row)=>row.type===type)
       const metric = el('div','work-stat')
-      metric.append(el('span','',`${activityNames[type]}活动`),el('strong','',String(item?.activities ?? 0)),
+      metric.append(el('span','',`${activityNames[type]}班次`),el('strong','',String(item?.activities ?? 0)),
         el('small','',`报名 ${item?.registered ?? 0} · 参加 ${item?.attended ?? 0}`))
       stats.append(metric)
     }

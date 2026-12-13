@@ -44,8 +44,6 @@
   margin-block-end: .5rem;
 }
 
-.work-team-back + .work-section { margin-block-start: .5rem; }
-
 .work-team-history > summary {
   cursor: pointer;
   font-weight: 650;

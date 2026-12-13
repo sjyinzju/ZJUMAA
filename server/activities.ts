@@ -1,22 +1,21 @@
 import type { FastifyInstance } from 'fastify'
+import writeXlsxFile, { type SheetData } from 'write-excel-file/node'
 import { z } from 'zod'
-import { activityTypes, attendances, registrationStatuses, type Activity, type Registration } from '../shared/workbench.ts'
+import { addDays, nextMonday, periods, posts, scheduleDays, scheduleRows, seasons,
+  type Schedule, type Season, type Shift } from '../shared/schedule.ts'
+import { attendances, registrationStatuses, type Activity, type Registration } from '../shared/workbench.ts'
 import { requireAdmin, requireStaff } from './auth.ts'
 import { pool, transaction } from './db.ts'
-import { HttpError, id, label, memberUid } from './http.ts'
+import { HttpError, id, memberUid } from './http.ts'
 
-const activityFields = `a.id,a.type,a.title,a.description,a.location,a.starts_at AS "startsAt",
-  a.ends_at AS "endsAt",a.signup_until AS "signupUntil",a.published`
-const recordFields = `r.status AS registration,r.attendance,r.result`
-const activityInput = z.object({
-  type: z.enum(activityTypes), title: label(120), description: z.string().trim().max(4000), location: label(180),
-  startsAt: z.iso.datetime({ offset: true }), endsAt: z.iso.datetime({ offset: true }).nullable(),
-  signupUntil: z.iso.datetime({ offset: true }).nullable(), published: z.boolean(),
-}).refine(({ startsAt, endsAt, signupUntil }) => (!endsAt || Date.parse(endsAt) > Date.parse(startsAt))
-  && (!signupUntil || Date.parse(signupUntil) <= Date.parse(startsAt)), '请核对开始、结束和报名截止时间')
+const monday = z.iso.date().refine(date => new Date(date).getUTCDay() === 1, '请选择周一作为起始日期')
+const weekQuery = z.object({ week:monday.optional() })
+const midnight = (day: string) => `${day}T00:00:00+08:00`
+const jobs = "type IN ('guide','duty')"
 
 export async function activityHistory(memberId: string) {
-  return (await pool.query<Activity>(`SELECT ${activityFields},${recordFields} FROM registrations r
+  return (await pool.query<Activity>(`SELECT a.id,a.type,a.title,a.starts_at AS "startsAt",
+    r.status AS registration,r.attendance,r.result FROM registrations r
     JOIN activities a ON a.id=r.activity_id WHERE r.member_id=$1 ORDER BY a.starts_at DESC,a.id DESC`, [memberId])).rows
 }
 
@@ -24,70 +23,152 @@ export async function activitySummary() {
   return (await pool.query(`SELECT a.type,count(DISTINCT a.id)::int AS activities,
     count(r.member_id) FILTER (WHERE r.status='registered')::int AS registered,
     count(r.member_id) FILTER (WHERE r.attendance='attended')::int AS attended
-    FROM activities a LEFT JOIN registrations r ON r.activity_id=a.id GROUP BY a.type`)).rows
+    FROM activities a LEFT JOIN registrations r ON r.activity_id=a.id
+    WHERE a.published AND NOT a.closed AND ${jobs} GROUP BY a.type`)).rows
+}
+
+async function schedule(week = nextMonday(), memberId?: string): Promise<Schedule> {
+  const { rows:shifts } = await pool.query<Shift>(`
+    SELECT a.id,to_char(a.starts_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS date,
+      (extract(hour FROM a.starts_at AT TIME ZONE 'Asia/Shanghai') >= 12)::int AS period,
+      a.location,a.closed,coalesce(array_agg(m.name ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL),'{}') AS names,
+      coalesce(bool_or(r.member_id=$2),false) AS mine
+    FROM activities a
+    LEFT JOIN registrations r ON r.activity_id=a.id AND r.status='registered'
+    LEFT JOIN members m ON m.id=r.member_id
+    WHERE a.signup_until=$1 AND a.published AND ${jobs} GROUP BY a.id ORDER BY a.id`, [midnight(week),memberId])
+  const friday = addDays(week,4)
+  const vacation = shifts.some(shift => shift.date < friday)
+  return { week, nextWeek:nextMonday(), season:vacation ? 'vacation' : 'term', shifts }
+}
+
+async function publish(week: string, season: Season, creator: string) {
+  if (week !== nextMonday()) throw new HttpError(409,'已跨周，请刷新后发布下周班次')
+  const slots = scheduleDays(week,season).flatMap(({ date }) =>
+    periods.flatMap(({ name, start, end }) => posts.map(location => {
+      const duty = location === '坐班'
+      return { type:duty ? 'duty' : 'guide', location, title:duty ? `${name}坐班` : `${location}导览`,
+        start_time:`${date}T${start}+08:00`, end_time:duty ? null : `${date}T${end}+08:00` }
+    })))
+  await transaction(async db => {
+    const cutoff = midnight(week)
+    if (season === 'term') {
+      // Lock before checking the roster so a concurrent signup cannot be hidden.
+      const { rows:early } = await db.query<{ id:string }>(`SELECT id FROM activities
+        WHERE signup_until=$1 AND starts_at<$2 AND published AND ${jobs} ORDER BY id FOR UPDATE`,[cutoff,midnight(addDays(week,4))])
+      const ids = early.map(row => row.id)
+      if (ids.length && (await db.query(`SELECT 1 FROM registrations
+        WHERE activity_id=ANY($1) AND status='registered' LIMIT 1`,[ids])).rowCount) {
+        throw new HttpError(409,'周二至周四已有报名，请先调整这些班次的名单')
+      }
+      if (ids.length) await db.query('UPDATE activities SET published=false WHERE id=ANY($1)',[ids])
+    }
+    await db.query(`INSERT INTO activities (type,title,location,starts_at,ends_at,signup_until,published,created_by)
+      SELECT type,title,location,start_time,end_time,$2,true,$3
+      FROM jsonb_to_recordset($1) AS s(type text,title text,location text,start_time timestamptz,end_time timestamptz)
+      ON CONFLICT (signup_until,starts_at,type,location) WHERE ${jobs}
+      DO UPDATE SET published=true WHERE NOT activities.published`,[JSON.stringify(slots),cutoff,creator])
+  })
+}
+
+async function exportSchedule(sheet: Schedule) {
+  if (!sheet.shifts.length) throw new HttpError(409,'该周还未发布')
+  const data: SheetData = [['日期','星期','时段','导览时间',...posts].map(value => ({
+    type:String, value, fontWeight:'bold', backgroundColor:'#214C41', textColor:'#FFFFFF', align:'center', height:28,
+  }))]
+  for (const { date, weekday, period, time, cells } of scheduleRows(sheet)) {
+    const names = cells.map(cell => cell && !cell.closed ? cell.names.join('、') : '未开放')
+    data.push([date,weekday,period,time,...names].map(value => ({
+      type:String, value, align:'center', alignVertical:'center', wrap:true, borderColor:'#CEDBD3', borderStyle:'thin',
+      backgroundColor:period === '上午' ? '#F0F5EF' : '#FFFFFF',
+    })))
+  }
+  return writeXlsxFile(data,{ sheet:'志愿者报名表', orientation:'landscape', stickyRowsCount:1, stickyColumnsCount:2,
+    columns:[15,9,9,17,...posts.map(()=>21)].map(width => ({width})) }).toBuffer()
+}
+
+const signup = z.object({ status:z.enum(registrationStatuses) })
+const record = signup.extend({ attendance:z.enum(attendances), result:z.string().trim().max(1000) })
+
+async function register(activity: string, uid: string, input: z.infer<typeof signup> | z.infer<typeof record>) {
+  const { status } = input
+  const edit = 'attendance' in input ? input : undefined
+  return transaction(async db => {
+    const { rows:[slot] } = await db.query(`SELECT type,starts_at,signup_until > now() AS open
+      FROM activities WHERE id=$1 AND published AND NOT closed AND ${jobs} FOR SHARE`,[activity])
+    if (!slot) throw new HttpError(409,'该班次未开放')
+    if (!edit && !slot.open) throw new HttpError(409,'本周报名已截止')
+    // One member can take both roles, but only one hall per tour.
+    const { rows:[member] } = await db.query('SELECT id,enabled FROM members WHERE uid=$1 FOR UPDATE',[uid])
+    if (!member || (!member.enabled && status === 'registered')) throw new HttpError(409,'该成员已停用')
+    if (status === 'registered' && slot.type === 'guide') {
+      const other = await db.query(`SELECT a.location FROM registrations r JOIN activities a ON a.id=r.activity_id
+        WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.starts_at=$2 AND a.id<>$3`,
+        [member.id,slot.starts_at,activity])
+      if (other.rowCount) throw new HttpError(409,`同一时段已报${other.rows[0].location}，请先取消原导览`)
+    }
+    if (edit) {
+      await db.query(`INSERT INTO registrations (activity_id,member_id,status,attendance,result) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT (activity_id,member_id) DO UPDATE SET status=$3,attendance=$4,result=$5`,
+        [activity,member.id,status,status === 'cancelled' ? 'pending' : edit.attendance,edit.result])
+    } else if (status === 'registered') {
+      await db.query(`INSERT INTO registrations (activity_id,member_id) VALUES ($1,$2)
+        ON CONFLICT (activity_id,member_id) DO UPDATE SET status='registered' WHERE registrations.attendance='pending'`,[activity,member.id])
+    } else {
+      const result = await db.query(`UPDATE registrations SET status='cancelled'
+        WHERE activity_id=$1 AND member_id=$2 AND attendance='pending'`,[activity,member.id])
+      if (!result.rowCount) throw new HttpError(409,'报名记录已变动，请刷新后重试')
+    }
+    return { status }
+  })
 }
 
 export function activityRoutes(app: FastifyInstance) {
   const staff = { preHandler: requireStaff }
   const admin = { preHandler: requireAdmin }
-  app.get('/activities', staff, async (request) => (await pool.query<Activity>(`SELECT ${activityFields},${recordFields}
-    FROM activities a LEFT JOIN registrations r ON r.activity_id=a.id AND r.member_id=$1
-    WHERE a.published ORDER BY a.starts_at DESC,a.id`, [request.account!.memberId])).rows)
+  app.get('/activities', staff, request =>
+    schedule(weekQuery.parse(request.query).week,request.account!.memberId!))
 
-  app.put<{ Params: { id: string } }>('/activities/:id/registration', staff, async (request) => {
+  app.put<{ Params: { id:string } }>('/activities/:id/registration', staff, request =>
+    register(id.parse(request.params.id),request.account!.uid,signup.parse(request.body)))
+
+  app.post('/team/activities', admin, async request => {
+    const { week, season } = z.object({ week:monday, season:z.enum(Object.keys(seasons) as Season[]) }).parse(request.body)
+    await publish(week,season,request.account!.id)
+    return schedule(week)
+  })
+
+  app.get('/team/activities/export', admin, async (request,reply) => {
+    const sheet = await schedule(weekQuery.parse(request.query).week)
+    const file = await exportSchedule(sheet)
+    return reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+      .header('Content-Disposition',`attachment; filename="volunteers-${sheet.week}.xlsx"`).send(file)
+  })
+
+  app.put<{ Params: { id:string } }>('/team/activities/:id', admin, async request => {
     const activity = id.parse(request.params.id)
-    const member = request.account!.memberId
-    const { status } = z.object({ status: z.enum(registrationStatuses) }).parse(request.body)
-    return transaction(async (db) => {
-      const { rows: [row] } = await db.query(`SELECT published, coalesce(signup_until,starts_at) >= now() AS open
-        FROM activities WHERE id=$1 FOR SHARE`, [activity])
-      if (!row?.published) throw new HttpError(404, '活动尚未发布')
-      if (!row.open) throw new HttpError(409, '活动报名已截止')
-      if (status === 'registered') {
-        await db.query(`INSERT INTO registrations (activity_id,member_id) VALUES ($1,$2)
-          ON CONFLICT (activity_id,member_id) DO UPDATE SET status='registered'
-          WHERE registrations.attendance='pending'`, [activity, member])
-      } else {
-        await db.query(`UPDATE registrations SET status='cancelled' WHERE activity_id=$1 AND member_id=$2 AND attendance='pending'`, [activity, member])
+    const { closed } = z.object({ closed:z.boolean() }).parse(request.body)
+    return transaction(async db => {
+      const slot = await db.query(`SELECT id FROM activities WHERE id=$1 AND published AND ${jobs} FOR UPDATE`,[activity])
+      if (!slot.rowCount) throw new HttpError(404,'没有找到班次')
+      if (closed && (await db.query("SELECT 1 FROM registrations WHERE activity_id=$1 AND status='registered' LIMIT 1",[activity])).rowCount) {
+        throw new HttpError(409,'请先调整已报名的成员')
       }
-      const result = await db.query('SELECT status FROM registrations WHERE activity_id=$1 AND member_id=$2', [activity, member])
-      return { status: result.rows[0]?.status ?? null }
+      await db.query('UPDATE activities SET closed=$2 WHERE id=$1',[activity,closed])
+      return { ok:true }
     })
   })
 
-  app.get('/team/activities', admin, async () => (await pool.query<Activity>(`SELECT ${activityFields},
-    (SELECT count(*)::int FROM registrations r WHERE r.activity_id=a.id AND r.status='registered') AS count
-    FROM activities a ORDER BY a.starts_at DESC,a.id DESC`)).rows)
-
-  app.post('/team/activities', admin, async (request, reply) => {
-    const input = activityInput.parse(request.body)
-    const { rows: [activity] } = await pool.query(`INSERT INTO activities
-      (type,title,description,location,starts_at,ends_at,signup_until,published,created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, [input.type, input.title, input.description, input.location,
-      input.startsAt, input.endsAt, input.signupUntil, input.published, request.account!.id])
-    return reply.code(201).send(activity)
+  app.get<{ Params: { id:string } }>('/team/activities/:id/registrations', admin, async request => {
+    const activity = id.parse(request.params.id)
+    const { rows } = await pool.query<Registration>(`SELECT m.uid,m.name,m.department,m.cohort,m.enabled,r.status,r.attendance,r.result
+      FROM members m LEFT JOIN registrations r ON r.member_id=m.id AND r.activity_id=$1
+      WHERE m.enabled OR r.status IS NOT NULL ORDER BY m.uid`,[activity])
+    return rows
   })
 
-  app.put<{ Params: { id: string } }>('/team/activities/:id', admin, async (request) => {
-    const input = activityInput.parse(request.body)
-    const result = await pool.query(`UPDATE activities SET type=$2,title=$3,description=$4,location=$5,
-      starts_at=$6,ends_at=$7,signup_until=$8,published=$9 WHERE id=$1`, [id.parse(request.params.id), input.type,
-      input.title, input.description, input.location, input.startsAt, input.endsAt, input.signupUntil, input.published])
-    if (!result.rowCount) throw new HttpError(404, '没有找到活动')
-    return { ok: true }
-  })
-
-  app.get<{ Params: { id: string } }>('/team/activities/:id/registrations', admin, async (request) => (await pool.query<Registration>(`
-    SELECT m.uid,m.name,m.department,m.cohort,r.status,r.attendance,r.result
-    FROM registrations r JOIN members m ON m.id=r.member_id WHERE r.activity_id=$1 ORDER BY m.uid`, [id.parse(request.params.id)])).rows)
-
-  app.put<{ Params: { id: string; uid: string } }>('/team/activities/:id/registrations/:uid', admin, async (request) => {
-    const input = z.object({ status: z.enum(registrationStatuses), attendance: z.enum(attendances), result: z.string().trim().max(1000) })
-      .parse(request.body)
-    const { rowCount } = await pool.query(`UPDATE registrations r SET status=$3,attendance=$4,result=$5 FROM members m
-      WHERE r.activity_id=$1 AND m.uid=$2 AND m.id=r.member_id`, [id.parse(request.params.id), memberUid.parse(request.params.uid),
-      input.status, input.attendance, input.result])
-    if (!rowCount) throw new HttpError(404, '没有找到报名记录')
-    return { ok: true }
+  app.put<{ Params: { id:string; uid:string } }>('/team/activities/:id/registrations/:uid', admin, request => {
+    const data = record.parse(request.body)
+    return register(id.parse(request.params.id),memberUid.parse(request.params.uid),data)
   })
 }
