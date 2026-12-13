@@ -1,0 +1,114 @@
+.score-book .work-toolbar input { flex: 1; min-width: 10rem; }
+.score-book .work-toolbar select[hidden], .score-summary select[hidden], .score-summary > span:empty { display: none; }
+.score-book .work-table .work-actions { flex-wrap: nowrap; }
+.score-book button.work-tag { border: 0; font-family: inherit; cursor: pointer; }
+.score-book button.work-tag:hover { text-decoration: underline; text-underline-offset: .22rem; }
+.score-book .work-table :is(th, td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+}
+.score-book .work-table td:first-child { background: var(--work-row-surface); }
+
+.work-dialog.score-dialog {
+  width: min(calc(100% - 1.5rem), 49rem);
+  max-block-size: 94dvh;
+  padding: 1.15rem clamp(1rem, 3vw, 1.65rem) 0;
+}
+.score-examiner {
+  display: inline-block;
+  margin-inline-start: 1.1rem;
+  color: var(--work-muted);
+  font: 500 .86rem/1.45 var(--work-sans);
+}
+.score-dialog .work-form { width: 100%; gap: 0; }
+.score-meta { display: grid; grid-template-columns: minmax(0,1fr) 7rem minmax(14rem,1fr); gap: .85rem; }
+.score-meta .work-field, .score-meta .work-field input { min-width: 0; }
+.score-lines { margin-block-start: .55rem; }
+.score-line {
+  display: grid;
+  grid-template-columns: 10rem minmax(0,1fr);
+  align-items: center;
+  column-gap: 1.5rem;
+  padding-block: .7rem .85rem;
+  border-block-end: 1px solid var(--work-line);
+}
+.score-line label { font-size: .97rem; font-weight: 650; }
+.score-points { color: #1851aa; font: 650 1rem/1.4 var(--work-sans); font-variant-numeric: tabular-nums; }
+.score-guide { grid-column: 2; font-size: .82rem; line-height: 1.55; color: var(--work-muted); }
+.score-guide summary { cursor: pointer; }
+.score-guide p { margin: .35rem 0 0 .85rem; }
+.score-guide[open] summary { color: var(--work-ink); }
+.score-range {
+  --thumb: 1.875rem;
+  --track: 1.42rem;
+  --fill: calc(var(--thumb)/2 + (100% - var(--thumb)) * var(--position));
+  appearance: none;
+  width: 100%;
+  height: 2.7rem;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  --tick: calc((100% - var(--thumb)) / 9) 100% repeat-x;
+  --rail: radial-gradient(circle at left, #a9c0e3 1.9px, transparent 2.5px) center / var(--tick),
+          radial-gradient(circle at right, #a9c0e3 1.9px, transparent 2.5px) center / var(--tick),
+          linear-gradient(to right, #4086f5 0 var(--fill), #e0e3e7 var(--fill) 100%);
+}
+.score-range::-webkit-slider-runnable-track {
+  height: var(--track);
+  border-radius: 2rem;
+  background: var(--rail);
+}
+.score-range::-moz-range-track {
+  height: var(--track);
+  border-radius: 2rem;
+  background: var(--rail);
+}
+.score-range::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-top: calc((var(--track) - var(--thumb))/2);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0000000d;
+  box-shadow: 0 1px 5px #19355538;
+}
+.score-range::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  background: white;
+  border: 1px solid #0000000d;
+  box-shadow: 0 1px 5px #19355538;
+}
+.score-range:active { cursor: grabbing; }
+.score-dialog .work-form > .work-actions {
+  position: sticky;
+  bottom: 0;
+  padding-block: .9rem;
+  background: var(--work-surface);
+}
+.score-dialog .score-summary { margin-inline-end: auto; }
+.score-mean { font: 700 1.65rem/1.2 var(--museum-serif); font-variant-numeric: tabular-nums; }
+.score-dialog .work-feedback:not(:empty) { margin-block-end: 1rem; }
+.score-details .work-split { margin-block-start: .8rem; }
+.score-details .work-meta { margin-block-start: .14rem; }
+.score-details .work-split:last-child { padding-top: .85rem; border-top: 1px solid var(--work-line); }
+
+@media (max-width: 650px) {
+  .score-meta { grid-template-columns: minmax(0,1fr) 6.3rem; gap: .55rem; }
+  .score-meta .work-field:last-child { grid-column: 1/-1; }
+  .score-line { display: block; padding-block: .65rem; }
+  .score-range { display: block; }
+  .score-dialog .work-actions { gap: .35rem; }
+  .score-dialog .score-summary { font-size: .86rem; }
+  .score-dialog .work-button { padding-inline: .46rem; font-size: .84rem; }
+  .score-mean { font-size: 1.25rem; }
+  .score-book .work-toolbar input { flex-basis: 100%; }
+  .score-book .work-toolbar select { flex: 1; }
+  .score-examiner { margin-inline-start: .7rem; }
+}

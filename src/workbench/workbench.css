@@ -279,6 +279,8 @@
 .work-quiet { background: transparent; }
 .work-small { min-block-size: 2.3rem; padding: .38rem .64rem; font-size: .82rem; }
 .work-button:disabled { opacity: .55; cursor: default; }
+.work-switch { gap: .25rem; }
+.work-switch [aria-pressed='true'] { border-color: var(--work-accent); background: var(--work-accent); color: #fff; }
 .work-text-link, .work-breadcrumb a {
   color: var(--work-accent, var(--museum-accent));
   text-underline-offset: .27em;

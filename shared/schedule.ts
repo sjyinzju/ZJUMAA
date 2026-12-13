@@ -1,5 +1,6 @@
 export const weekdays = ['周一','周二','周三','周四','周五','周六','周日']
-export const posts = ['一展厅','二展厅','三展厅','四展厅','坐班']
+export const halls = ['一展厅','二展厅','三展厅','四展厅'] as const
+export const posts = [...halls,'坐班']
 export const periods = [
   { name:'上午', start:'10:30', end:'11:30' },
   { name:'下午', start:'15:00', end:'16:00' },
@@ -33,6 +34,7 @@ export interface Shift {
   closed: boolean
   names: string[]
   mine: boolean
+  eligible: boolean
 }
 
 export interface Schedule {

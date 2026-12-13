@@ -32,7 +32,9 @@ async function schedule(week = nextMonday(), memberId?: string): Promise<Schedul
     SELECT a.id,to_char(a.starts_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS date,
       (extract(hour FROM a.starts_at AT TIME ZONE 'Asia/Shanghai') >= 12)::int AS period,
       a.location,a.closed,coalesce(array_agg(m.name ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL),'{}') AS names,
-      coalesce(bool_or(r.member_id=$2),false) AS mine
+      coalesce(bool_or(r.member_id=$2),false) AS mine,
+      (a.type='duty' OR EXISTS(SELECT 1 FROM guide_qualifications q
+        WHERE q.member_id=$2 AND q.hall=a.location AND q.qualified_at<=a.starts_at)) AS eligible
     FROM activities a
     LEFT JOIN registrations r ON r.activity_id=a.id AND r.status='registered'
     LEFT JOIN members m ON m.id=r.member_id
@@ -94,7 +96,7 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
   const { status } = input
   const edit = 'attendance' in input ? input : undefined
   return transaction(async db => {
-    const { rows:[slot] } = await db.query(`SELECT type,starts_at,signup_until > now() AS open
+    const { rows:[slot] } = await db.query(`SELECT type,location,starts_at,signup_until > now() AS open
       FROM activities WHERE id=$1 AND published AND NOT closed AND ${jobs} FOR SHARE`,[activity])
     if (!slot) throw new HttpError(409,'该班次未开放')
     if (!edit && !slot.open) throw new HttpError(409,'本周报名已截止')
@@ -102,6 +104,12 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
     const { rows:[member] } = await db.query('SELECT id,enabled FROM members WHERE uid=$1 FOR UPDATE',[uid])
     if (!member || (!member.enabled && status === 'registered')) throw new HttpError(409,'该成员已停用')
     if (status === 'registered' && slot.type === 'guide') {
+      // Keep attendance editable for an existing booking after a score correction.
+      const eligibility = await db.query(`SELECT 1 FROM guide_qualifications
+        WHERE member_id=$1 AND hall=$2 AND qualified_at<=$3
+        UNION ALL SELECT 1 FROM registrations WHERE $4 AND member_id=$1 AND activity_id=$5 AND status='registered'`,
+        [member.id,slot.location,slot.starts_at,!!edit,activity])
+      if (!eligibility.rowCount) throw new HttpError(409,`请先通过${slot.location}考核`)
       const other = await db.query(`SELECT a.location FROM registrations r JOIN activities a ON a.id=r.activity_id
         WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.starts_at=$2 AND a.id<>$3`,
         [member.id,slot.starts_at,activity])
@@ -162,8 +170,11 @@ export function activityRoutes(app: FastifyInstance) {
   app.get<{ Params: { id:string } }>('/team/activities/:id/registrations', admin, async request => {
     const activity = id.parse(request.params.id)
     const { rows } = await pool.query<Registration>(`SELECT m.uid,m.name,m.department,m.cohort,m.enabled,r.status,r.attendance,r.result
-      FROM members m LEFT JOIN registrations r ON r.member_id=m.id AND r.activity_id=$1
-      WHERE m.enabled OR r.status IS NOT NULL ORDER BY m.uid`,[activity])
+      FROM activities a CROSS JOIN members m
+      LEFT JOIN registrations r ON r.member_id=m.id AND r.activity_id=a.id
+      WHERE a.id=$1 AND (r.status='registered' OR (m.enabled AND (a.type='duty' OR EXISTS (
+        SELECT 1 FROM guide_qualifications q WHERE q.member_id=m.id AND q.hall=a.location AND q.qualified_at<=a.starts_at))))
+      ORDER BY m.uid`,[activity])
     return rows
   })
 

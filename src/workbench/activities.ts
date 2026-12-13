@@ -17,7 +17,7 @@ function editShift(shift: Shift, title: string, people: Registration[], refresh:
     const feedback = flash()
     const search = el('input')
     search.type = 'search'
-    search.placeholder = '输入姓名或 UID 添加成员'
+    search.placeholder = shift.location === '坐班' ? '输入姓名或 UID 添加成员' : '按姓名或 UID 搜索已通过本厅考核的成员'
     search.setAttribute('aria-label',search.placeholder)
     const matches = el('div','work-roster-matches')
     const list = el('div')
@@ -98,13 +98,22 @@ function editShift(shift: Shift, title: string, people: Registration[], refresh:
   })
 }
 
-export function activities(ctx: WorkbenchContext) {
+export async function activities(ctx: WorkbenchContext, params: URLSearchParams) {
   const frame = page('考核与导览')
+  const history = params.get('view') === 'assessments'
+  const tabs = el('nav','work-tabs')
+  const shifts = link('导览与坐班',pageHref('guides'))
+  const scores = link('我的考核',pageHref('guides',{view:'assessments'}))
+  const selected = history ? scores : shifts
+  selected.setAttribute('aria-current','page')
+  tabs.append(shifts,scores)
+  frame.append(tabs)
   if (ctx.account?.role === 'admin') {
-    const manage = link('活动管理',pageHref('team',{ view:'activities' }),'work-button')
+    const manage = link(history ? '考核管理' : '活动管理',pageHref('team',{ view:history ? 'assessments' : 'activities' }),'work-button')
     manage.prepend(icon('settings'))
     frame.querySelector('.work-heading')!.append(manage)
   }
+  if (history) return (await import('./assessments')).myAssessments(ctx,frame)
   return activitySheet(ctx,frame)
 }
 
@@ -195,8 +204,9 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
   function cell(shift: Shift | undefined, title: string, open: boolean, preview: boolean) {
     if (preview || !shift) return el('span','work-shift-empty','—')
     const active = !shift.closed
+    const locked = active && !manage && open && !shift.mine && !shift.eligible
     const label = !active ? '未开放' : manage ? (shift.names.length ? '编辑' : '＋ 添加') :
-      open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
+      locked ? '需通过考核' : open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
     const target = button('',async () => {
       const path = `activities/${shift.id}`
       const signup = async () => {
@@ -214,14 +224,15 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       } catch (error) { if (!signal.aborted) message(feedback,problem(error),true) }
       finally { target.disabled = false }
     },'work-shift')
-    target.disabled = !manage && (!active || !open)
+    target.disabled = !manage && (!active || !open || locked)
     if (shift.mine && !manage) target.classList.add('is-mine')
     if (shift.names.length) {
       const names = el('span','work-shift-names')
       for (const name of shift.names) names.append(el('span','',name))
       target.append(names)
     }
-    if (label || !shift.names.length) target.append(el('small','',label || '—'))
+    if (label && !locked) target.append(el('small','',label))
+    else if (!shift.names.length) target.append(el('small','','—'))
     target.setAttribute('aria-label',[title,shift.names.join('、'),label].filter(Boolean).join(' · '))
     return target
   }
@@ -232,7 +243,7 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
     const next = week === nextWeek
     const preview = manage && next && (!shifts.length || season !== sheet.season)
     const dates = scheduleDays(week,season)
-    const nav = el('div','work-actions work-week-nav')
+    const nav = el('div','work-actions work-switch')
     const previous = weekButton('上一周',addDays(week,-7))
     const forward = weekButton('后一周',addDays(week,7))
     forward.disabled = next
@@ -269,7 +280,13 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
         return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview)
       })]
     })
-    const table = rowsTable(['日期','时段 / 导览时间',...posts],contents,'','志愿者报名表')
+    const headers = posts.map(location=>{
+      if (manage || !next || !shifts.some(shift=>shift.location === location && !shift.eligible)) return location
+      const column = el('span','',location)
+      column.append(el('small','work-shift-locked','需通过考核'))
+      return column
+    })
+    const table = rowsTable(['日期','时段 / 导览时间',...headers],contents,'','志愿者报名表')
     const previousTable = board.firstElementChild
     const scrollTop = previousTable?.scrollTop ?? 0
     board.replaceChildren(table)

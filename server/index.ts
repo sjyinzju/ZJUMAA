@@ -7,6 +7,7 @@ import { mkdir } from 'node:fs/promises'
 import { z, ZodError } from 'zod'
 import { volunteerCodeSummaryHeader } from '../shared/workbench.ts'
 import { activityHistory, activityRoutes } from './activities.ts'
+import { assessmentRoutes } from './assessments.ts'
 import { authRoutes, requireAccount } from './auth.ts'
 import { host, origin, pagesOrigin, port, previewOrigin, sessionSecret, uploads } from './config.ts'
 import { migrate, pool } from './db.ts'
@@ -61,6 +62,7 @@ app.setNotFoundHandler((_request, reply) => reply.code(404).send({ message: '没
 app.register(async (api) => {
   authRoutes(api)
   activityRoutes(api)
+  assessmentRoutes(api)
   libraryRoutes(api)
   teamRoutes(api)
   api.get('/health', async () => {

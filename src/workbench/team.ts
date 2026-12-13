@@ -18,9 +18,9 @@ interface Team {
 
 function frameAt(selected: string) {
   const frame = page('团队管理','维护成员档案、处理入队申请和安排志愿活动。')
-  const tabs = el('nav','work-tabs')
+  const tabs = el('nav','work-tabs work-team-tabs')
   tabs.setAttribute('aria-label','团队管理栏目')
-  for (const [id,title] of [['','成员档案'],['review','名单与审核'],['activities','活动管理']]) {
+  for (const [id,title] of [['','成员档案'],['review','名单与审核'],['activities','活动管理'],['assessments','考核管理']]) {
     const item = link(title,pageHref('team',id ? { view:id } : undefined))
     if (id === selected) item.setAttribute('aria-current','page')
     tabs.append(item)
@@ -125,6 +125,7 @@ export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
   const view = params.get('view')
   if (member) return memberDetails(frameAt(''),member,ctx)
   if (view === 'activities') return activitySheet(ctx,frameAt('activities'),true)
+  if (view === 'assessments') return (await import('./assessments')).assessmentBook(ctx,frameAt(view))
   const data = await api<Team>('team',{signal:ctx.signal})
   const frame = frameAt(view === 'review' ? 'review' : '')
   if (view === 'review') review(frame,data,ctx,changed)
