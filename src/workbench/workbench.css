@@ -10,7 +10,6 @@
   --work-rail: #142f2a;
   --work-ease: cubic-bezier(.22, .82, .25, 1);
   --work-radius: .85rem;
-  --work-sans: system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
   color: var(--work-ink);
   font-family: var(--work-sans);
 }
@@ -181,7 +180,7 @@
   margin-inline: auto;
   padding: clamp(2rem, 5vw, 4.5rem) clamp(1.1rem, 5vw, 4.6rem) 5rem;
   color: var(--work-ink, var(--museum-ink));
-  font-family: var(--work-sans, system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif);
+  font-family: var(--work-sans);
   font-size: .96rem;
   line-height: 1.65;
 }

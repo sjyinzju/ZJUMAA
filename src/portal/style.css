@@ -11,6 +11,7 @@
   font-display: swap;
 }
 :root {
+  --work-sans: 'Segoe UI', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', system-ui, sans-serif;
   --museum-serif: Museum, 'Noto Serif SC', 'Songti SC', STSong, SimSun, 'Noto Serif CJK SC', serif;
   --museum-paper: #f7f4ed;
   --museum-ink: #172e2a;
