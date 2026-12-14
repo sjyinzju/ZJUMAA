@@ -6,7 +6,7 @@ import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields,
   type Account, type Member, type RegistrationChoiceField, type Role, type VolunteerCodeSummary } from '../shared/workbench.ts'
 import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction, type Connection } from './db.ts'
-import { duplicate, HttpError, label, password } from './http.ts'
+import { duplicate, HttpError, label, memberUid, password } from './http.ts'
 import { hasRosterMember, lockMemberRoster } from './roster.ts'
 
 const deriveKey = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>
@@ -74,6 +74,7 @@ function tokenHash(token: string) {
 }
 
 const volunteerCodeHash = (code: string) => tokenHash(`volunteer:${code}`)
+const recoveryHash = (code: string) => tokenHash(`recovery:${code}`)
 
 function accountView(row: AccountRow): ActiveAccount {
   return { id: row.id, memberId: row.member_id, uid: row.uid!, name: row.display_name, role: row.role, member: row.member }
@@ -165,7 +166,8 @@ export async function requireAdmin(request: FastifyRequest, reply: FastifyReply)
   if (request.account?.role !== 'admin') throw new HttpError(403, '此操作需要管理员权限')
 }
 
-export async function issueVolunteerCodes(db: Connection, uids: string[], reset: boolean) {
+export async function issueVolunteerCodes(db: Connection, uids: string[], mode: 'batch' | 'reset' | 'recovery') {
+  const recovery = mode === 'recovery'
   const { rows: locked } = await db.query<{ id: string }>('SELECT id FROM members WHERE uid=ANY($1::text[]) ORDER BY id FOR UPDATE', [uids])
   // Read account bindings and code state after the member locks have been acquired.
   const { rows: members } = await db.query<CodeMember & { id: string; enabled: boolean; bound: boolean; valid: boolean }>(`
@@ -178,29 +180,30 @@ export async function issueVolunteerCodes(db: Connection, uids: string[], reset:
   const ids: string[] = []
   const hashes: string[] = []
   for (const { id, enabled, bound, valid, ...member } of members) {
-    if (bound) {
+    if (bound !== recovery) {
       summary.registered++
       continue
     }
     if (!enabled) continue
-    if (valid && !reset) {
+    if (valid && mode === 'batch') {
       summary.existing++
       continue
     }
     const code = Array.from({ length:16 }, () => codeAlphabet[randomInt(codeAlphabet.length)]).join('')
     ids.push(id)
-    hashes.push(volunteerCodeHash(code))
+    hashes.push(recovery ? recoveryHash(code) : volunteerCodeHash(code))
     issued.push({ ...member, code:formatVolunteerCode(code) })
   }
   summary.generated = issued.length
   if (issued.length) await db.query(`INSERT INTO member_invitations(member_id,token_hash,expires_at)
-    SELECT member_id,token_hash,statement_timestamp() + interval '30 days' FROM unnest($1::bigint[],$2::text[]) AS codes(member_id,token_hash)
-    ON CONFLICT (member_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at`, [ids,hashes])
+    SELECT member_id,token_hash,statement_timestamp() + $3::interval FROM unnest($1::bigint[],$2::text[]) AS codes(member_id,token_hash)
+    ON CONFLICT (member_id) DO UPDATE SET token_hash=excluded.token_hash,expires_at=excluded.expires_at`, [ids,hashes,recovery ? '30 minutes' : '30 days'])
   return { issued, summary }
 }
 
-const volunteerCode = z.string().trim().max(19).transform(normalizeVolunteerCode)
-  .refine((code) => !code || codePattern.test(code), '请填写 16 位志愿码').optional()
+const requiredCode = z.string().trim().max(19).transform(normalizeVolunteerCode)
+  .refine(code => codePattern.test(code), '请填写 16 位志愿码')
+const volunteerCode = z.union([z.string().trim().length(0),requiredCode]).optional()
 const staffFields = { name: label(80), department: label(80), cohort: label(80), password, volunteerCode }
 const registration = z.discriminatedUnion('role', [
   z.object({ role: z.literal('visitor'), username: label(48), password }),
@@ -255,6 +258,20 @@ export function authRoutes(app: FastifyInstance) {
     return reply.code(201).send(result)
   })
 
+  app.post('/recover-password', rate, async request => {
+    const input = z.object({ uid:memberUid, volunteerCode:requiredCode, password }).parse(request.body)
+    return transaction(async db => {
+      const { rows:[account] } = await db.query(`SELECT u.id,m.id AS member_id FROM members m
+        JOIN users u ON u.member_id=m.id JOIN member_invitations i ON i.member_id=m.id
+        WHERE m.uid=$1 AND m.enabled AND u.state='active' AND i.token_hash=$2
+          AND i.expires_at>statement_timestamp() FOR UPDATE OF m,u,i`,[input.uid,recoveryHash(input.volunteerCode)])
+      if (!account) throw new HttpError(400,'UID 与志愿码不匹配，或志愿码已失效')
+      await db.query('UPDATE users SET password_hash=$1 WHERE id=$2',[await hashPassword(input.password),account.id])
+      await revokePasswordAccess(db,account.id,account.member_id)
+      return { ok:true }
+    })
+  })
+
   app.post('/login', rate, async (request, reply) => {
     const data = login.parse(request.body)
     const { rows } = await pool.query<AccountRow & { matched_uid: boolean }>(`
@@ -304,7 +321,7 @@ export function authRoutes(app: FastifyInstance) {
         const updated = await db.query(`UPDATE users SET username=coalesce($1,username), password_hash=$2
           WHERE id=$3 AND password_hash=$4`, [changes.username ?? null, next, account.id, previous.password_hash])
         if (!updated.rowCount) throw new HttpError(409, '账号已更新，请重新登录')
-        if (changes.newPassword) await db.query('DELETE FROM sessions WHERE user_id=$1', [account.id])
+        if (changes.newPassword) await revokePasswordAccess(db,account.id,account.memberId)
       })
     } catch (error) {
       if (duplicate(error)) throw new HttpError(409, '这个用户名已被使用')
@@ -316,4 +333,9 @@ export function authRoutes(app: FastifyInstance) {
     }
     return { loginAgain: Boolean(changes.newPassword) }
   })
+}
+
+async function revokePasswordAccess(db: Connection, userId: string, memberId: string | null) {
+  if (memberId) await db.query('DELETE FROM member_invitations WHERE member_id=$1',[memberId])
+  await db.query('DELETE FROM sessions WHERE user_id=$1',[userId])
 }

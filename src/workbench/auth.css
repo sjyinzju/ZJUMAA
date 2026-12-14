@@ -39,6 +39,7 @@
   font-size: .9rem;
 }
 
+.work-auth-switch button { float: right; }
 .work-auth-switch a {
   display: inline-flex;
   align-items: center;

@@ -84,6 +84,21 @@ async function downloadVolunteerCodes(path: string, uids?: string[]) {
 }
 
 function resetVolunteerCode(member: Member) {
+  if (member.bound) {
+    modal(`找回密码 · ${member.name}（${member.uid}）`,()=>workForm([
+      el('p','work-prose','请先核实私信人的身份。新志愿码有效期 30 分钟，生成后旧码立即失效。'),
+    ],'生成志愿码',async (_data,_output,form)=>{
+      const {code} = await api<{code:string}>(`team/members/${member.uid}/volunteer-code/recovery`,{method:'POST'})
+      const text = `UID ${member.uid}，找回密码志愿码 ${code}，30 分钟内有效。请在登录页点击「找回密码」。`
+      const copy = button('复制私信内容',async ()=>{
+        try { await navigator.clipboard.writeText(text); copy.textContent = '已复制' }
+        catch { copy.textContent = '请手动复制上方内容' }
+      },'work-button work-primary')
+      form.replaceWith(el('p','work-prose',text),copy)
+      copy.focus()
+    }))
+    return
+  }
   confirmAction(`重新生成志愿码 · ${member.name}`, '确认重新生成', async () => {
     await downloadVolunteerCodes(`team/members/${member.uid}/volunteer-code/reset`)
   }, '新码下载为 Excel 文件，旧码立即失效。')
@@ -94,7 +109,7 @@ function memberOperation(member: Member, changed: () => void, removed = changed)
     const actions = applicableActions([member]).map((action) => button(actionLabels[action],
       () => next(() => confirmMemberAction(action,member,action === 'remove' ? removed : changed)),
       action === 'remove' ? 'work-row-action work-destructive' : 'work-row-action'))
-    if (member.enabled && !member.bound) actions.unshift(button('重新生成志愿码',() => next(() => resetVolunteerCode(member)),'work-row-action'))
+    if (member.enabled) actions.unshift(button(member.bound ? '找回密码志愿码' : '重新生成志愿码',() => next(() => resetVolunteerCode(member)),'work-row-action'))
     return memberForm(dialog,member,changed,actions)
   },`操作 ${member.name}（${member.uid}）`)
 }

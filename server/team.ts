@@ -27,7 +27,7 @@ async function revokeMemberAccess(db: Connection, memberIds: string[]) {
 
 async function exportVolunteerCodes(reply: FastifyReply, uids: string[], reset = false) {
   const { summary, file } = await transaction(async (db) => {
-    const { issued, summary } = await issueVolunteerCodes(db,uids,reset)
+    const { issued, summary } = await issueVolunteerCodes(db,uids,reset ? 'reset' : 'batch')
     if (!issued.length) {
       if (reset) throw new HttpError(409, '只有未绑定账号的在队成员可以重新生成志愿码')
       return { summary, file:null }
@@ -120,6 +120,13 @@ export function teamRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { uid: string } }>('/team/members/:uid/volunteer-code/reset', admin, (request, reply) =>
     exportVolunteerCodes(reply,[memberUid.parse(request.params.uid)],true))
+
+  app.post<{ Params: { uid: string } }>('/team/members/:uid/volunteer-code/recovery', admin, async request => {
+    const uid = memberUid.parse(request.params.uid)
+    const { issued } = await transaction(db=>issueVolunteerCodes(db,[uid],'recovery'))
+    if (!issued.length) throw new HttpError(409,'请选择已绑定账号的在队成员')
+    return { code:issued[0].code }
+  })
 
   app.post<{ Params: { id: string } }>('/team/pending/:id/approve', admin, async (request) => {
     const accountId = id.parse(request.params.id)

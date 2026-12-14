@@ -2,7 +2,7 @@ import './auth.css'
 import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields, roles, type Account, type RegistrationOptions, type Role } from '../../shared/workbench'
 import { pageHref, readRoute } from '../portal/routes'
 import { api, ApiError, crossOriginApi, type WorkbenchContext } from './api'
-import { button, el, field, link, page, problem, roleName, value, workForm } from './ui'
+import { button, el, field, link, message, modal, page, problem, roleName, value, workForm } from './ui'
 import { wheelField, wheelGroup, wheelOptions } from './wheel'
 
 let registrationOptions: RegistrationOptions | undefined
@@ -38,9 +38,9 @@ function authPage(title: string, description?: string) {
   return { frame, panel }
 }
 
-function passwordField(registering: boolean) {
+function passwordField(registering: boolean, name = 'password', labelText = '密码') {
   const wrapper = el('div','work-password-field')
-  const label = field({ name:'password',label:'密码',type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 })
+  const label = field({ name,label:labelText,type:'password',autocomplete:registering ? 'new-password' : 'current-password',min:8,max:128 })
   const password = label.querySelector('input')!
   const toggle = button('显示密码',() => {
     const revealing = password.type === 'password'
@@ -49,6 +49,25 @@ function passwordField(registering: boolean) {
   },'work-password-toggle')
   wrapper.append(label, toggle)
   return wrapper
+}
+
+function codeInput(recovery = false) {
+  const codeField = field({ name:'volunteerCode',label:'志愿码',required:recovery,autocomplete:'one-time-code',max:19 })
+  const code = codeField.querySelector('input')!
+  const hint = el('p','work-meta',recovery ? '请私信管理员，核实身份后领取找回密码用的志愿码。' : '在队成员必填，名单外申请可留空。')
+  hint.id = 'volunteer-code-hint'
+  code.placeholder = 'XXXX-XXXX-XXXX-XXXX'
+  code.autocapitalize = 'none'
+  code.spellcheck = false
+  code.setAttribute('autocorrect','off')
+  code.setAttribute('aria-describedby',hint.id)
+  code.addEventListener('blur', () => {
+    const input = normalizeVolunteerCode(code.value)
+    if (input.length === 16) code.value = formatVolunteerCode(input)
+  })
+  const group = el('div')
+  group.append(codeField,hint)
+  return group
 }
 
 export async function authentication(mode: 'login' | 'register' | 'pending', params: URLSearchParams, ctx: WorkbenchContext) {
@@ -95,22 +114,7 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
         button('重试',() => ctx.go(pageHref('register',params),true)), switchMode)
       return frame
     }
-    const codeField = field({ name:'volunteerCode',label:'志愿码',required:false,autocomplete:'one-time-code',max:19 })
-    const code = codeField.querySelector('input')!
-    const hint = el('p','work-meta','在队成员必填，名单外申请可留空。')
-    hint.id = 'volunteer-code-hint'
-    code.placeholder = 'XXXX-XXXX-XXXX-XXXX'
-    code.autocapitalize = 'none'
-    code.spellcheck = false
-    code.setAttribute('autocorrect','off')
-    code.setAttribute('aria-describedby',hint.id)
-    code.addEventListener('blur', () => {
-      const input = normalizeVolunteerCode(code.value)
-      if (input.length === 16) code.value = formatVolunteerCode(input)
-    })
-    const group = el('div')
-    group.append(codeField,hint)
-    fields.push(group)
+    fields.push(codeInput())
   } else {
     const identifier = field({ name:'identifier',label: registering ? '用户名' : '用户名、姓名或六位 UID', autocomplete:'username',max:80 })
     const input = identifier.querySelector('input')!
@@ -151,6 +155,26 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
       throw error
     }
   })
+  if (!registering) {
+    const identifier = form.querySelector<HTMLInputElement>('[name=identifier]')!
+    switchMode.append(button('找回密码',()=>modal('志愿者与管理员找回密码',dialog=>{
+      const uidField = field({name:'uid',label:'六位 UID',max:6,autocomplete:'username',
+        value:/^1\d{5}$/.test(identifier.value) ? identifier.value : ''})
+      uidField.querySelector('input')!.inputMode = 'numeric'
+      return workForm([uidField,codeInput(true),passwordField(true,'password','新密码（至少 8 位）'),
+        passwordField(true,'confirm','确认新密码')],'重设密码',async (data,output)=>{
+        const password = value(data,'password')
+        if (password !== value(data,'confirm')) return message(output,'两次输入的密码不一致',true)
+        const uid = value(data,'uid')
+        await api('recover-password',{method:'POST',data:{uid,volunteerCode:value(data,'volunteerCode'),password}})
+        dialog.close()
+        form.reset()
+        identifier.value = uid
+        message(form.querySelector('.work-feedback')!,'密码已重设，请使用新密码登录')
+        form.querySelector<HTMLInputElement>('[name=password]')!.focus()
+      })
+    }),'work-row-action'))
+  }
   panel.append(form, switchMode)
   return frame
 }
