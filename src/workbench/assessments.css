@@ -1,3 +1,4 @@
+.score-note { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .score-book .work-toolbar input { flex: 1; min-width: 10rem; }
 .score-book .work-toolbar select[hidden], .score-summary select[hidden], .score-summary > span:empty { display: none; }
 .score-book .work-table .work-actions { flex-wrap: nowrap; }

@@ -115,7 +115,8 @@ function scoring(ctx: WorkbenchContext, candidates: Candidate[], saved: () => Pr
     const lines = el('div','score-lines')
     criteria.forEach((_,i)=>lines.append(slider(i,scores,total)))
     if (record) outcome.value = record.outcome
-    return workForm([meta,lines],'确认记录',async (data,notice)=>{
+    const note = field({ name:'note',label:'考核备注（选填，仅管理员可见）',type:'textarea',required:false,max:1000,value:record?.note })
+    return workForm([meta,lines,note],'确认记录',async (data,notice)=>{
       const input = value(data,'candidate').trim()
       const selected = people.filter(m=>input === format(m) || input === m.uid || input === m.name)
       if (selected.length !== 1) {
@@ -125,7 +126,7 @@ function scoring(ctx: WorkbenchContext, candidates: Candidate[], saved: () => Pr
       }
       await api(record ? `team/assessments/${record.id}` : 'team/assessments',{
         method:record ? 'PUT' : 'POST',data:{ uid:selected[0].uid,hall:value(data,'hall'),scores,
-          assessedAt:value(data,'assessedAt') + ':00+08:00',outcome:value(data,'outcome') },
+          assessedAt:value(data,'assessedAt') + ':00+08:00',outcome:value(data,'outcome'),note:value(data,'note') },
       })
       dialog.close()
       await saved()
@@ -153,6 +154,7 @@ function details(row: Assessment) {
     const result = el('div','work-split')
     result.append(el('strong','',`综合分　${average(row.scores).toFixed(1)}`),verdict(row.outcome))
     list.append(result)
+    if (row.note) list.append(el('strong','','考核备注'),el('p','score-note',row.note))
     return list
   })
 }

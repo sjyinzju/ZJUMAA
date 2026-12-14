@@ -51,6 +51,7 @@ export interface Assessment {
   examiner: string
   scores: number[]
   outcome: Outcome
+  note: string
 }
 
 export interface Candidate {
