@@ -89,7 +89,7 @@ function resetVolunteerCode(member: Member) {
       el('p','work-prose','请先核实私信人的身份。新志愿码有效期 30 分钟，生成后旧码立即失效。'),
     ],'生成志愿码',async (_data,_output,form)=>{
       const {code} = await api<{code:string}>(`team/members/${member.uid}/volunteer-code/recovery`,{method:'POST'})
-      const text = `UID ${member.uid}，找回密码志愿码 ${code}，30 分钟内有效。请在登录页点击「找回密码」。`
+      const text = `找回密码志愿码 ${code}，30 分钟内有效。请在登录页点击「找回密码」，填写姓名和志愿码。`
       const copy = button('复制私信内容',async ()=>{
         try { await navigator.clipboard.writeText(text); copy.textContent = '已复制' }
         catch { copy.textContent = '请手动复制上方内容' }

@@ -6,7 +6,7 @@ import { formatVolunteerCode, normalizeVolunteerCode, registrationChoiceFields,
   type Account, type Member, type RegistrationChoiceField, type Role, type VolunteerCodeSummary } from '../shared/workbench.ts'
 import { pagesOrigin, secureCookie, sessionSecret } from './config.ts'
 import { allocateUid, pool, transaction, type Connection } from './db.ts'
-import { duplicate, HttpError, label, memberUid, password } from './http.ts'
+import { duplicate, HttpError, label, password } from './http.ts'
 import { hasRosterMember, lockMemberRoster } from './roster.ts'
 
 const deriveKey = promisify(scrypt) as (password: string, salt: Buffer, length: number, options: { N: number; r: number; p: number; maxmem: number }) => Promise<Buffer>
@@ -259,16 +259,16 @@ export function authRoutes(app: FastifyInstance) {
   })
 
   app.post('/recover-password', rate, async request => {
-    const input = z.object({ uid:memberUid, volunteerCode:requiredCode, password }).parse(request.body)
+    const input = z.object({ name:label(80), volunteerCode:requiredCode, password }).parse(request.body)
     return transaction(async db => {
-      const { rows:[account] } = await db.query(`SELECT u.id,m.id AS member_id FROM members m
+      const { rows:[account] } = await db.query(`SELECT u.id,m.uid,m.id AS member_id FROM members m
         JOIN users u ON u.member_id=m.id JOIN member_invitations i ON i.member_id=m.id
-        WHERE m.uid=$1 AND m.enabled AND u.state='active' AND i.token_hash=$2
-          AND i.expires_at>statement_timestamp() FOR UPDATE OF m,u,i`,[input.uid,recoveryHash(input.volunteerCode)])
-      if (!account) throw new HttpError(400,'UID 与志愿码不匹配，或志愿码已失效')
+        WHERE m.name=$1 AND m.enabled AND u.state='active' AND i.token_hash=$2
+          AND i.expires_at>statement_timestamp() FOR UPDATE OF m,u,i`,[input.name,recoveryHash(input.volunteerCode)])
+      if (!account) throw new HttpError(400,'姓名与志愿码不匹配，或志愿码已失效')
       await db.query('UPDATE users SET password_hash=$1 WHERE id=$2',[await hashPassword(input.password),account.id])
       await revokePasswordAccess(db,account.id,account.member_id)
-      return { ok:true }
+      return { uid:account.uid }
     })
   })
 

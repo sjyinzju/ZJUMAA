@@ -158,15 +158,13 @@ export async function authentication(mode: 'login' | 'register' | 'pending', par
   if (!registering) {
     const identifier = form.querySelector<HTMLInputElement>('[name=identifier]')!
     switchMode.append(button('找回密码',()=>modal('志愿者与管理员找回密码',dialog=>{
-      const uidField = field({name:'uid',label:'六位 UID',max:6,autocomplete:'username',
-        value:/^1\d{5}$/.test(identifier.value) ? identifier.value : ''})
-      uidField.querySelector('input')!.inputMode = 'numeric'
-      return workForm([uidField,codeInput(true),passwordField(true,'password','新密码（至少 8 位）'),
+      const nameField = field({name:'name',label:'姓名',max:80,autocomplete:'name',
+        value:/^1\d{5}$/.test(identifier.value) ? '' : identifier.value})
+      return workForm([nameField,codeInput(true),passwordField(true,'password','新密码（至少 8 位）'),
         passwordField(true,'confirm','确认新密码')],'重设密码',async (data,output)=>{
         const password = value(data,'password')
         if (password !== value(data,'confirm')) return message(output,'两次输入的密码不一致',true)
-        const uid = value(data,'uid')
-        await api('recover-password',{method:'POST',data:{uid,volunteerCode:value(data,'volunteerCode'),password}})
+        const {uid} = await api<{uid:string}>('recover-password',{method:'POST',data:{name:value(data,'name'),volunteerCode:value(data,'volunteerCode'),password}})
         dialog.close()
         form.reset()
         identifier.value = uid
