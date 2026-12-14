@@ -115,24 +115,24 @@ function scoring(ctx: WorkbenchContext, candidates: Candidate[], saved: () => Pr
     const lines = el('div','score-lines')
     criteria.forEach((_,i)=>lines.append(slider(i,scores,total)))
     if (record) outcome.value = record.outcome
-    const note = field({ name:'note',label:'考核备注（选填，仅管理员可见）',type:'textarea',required:false,max:1000,value:record?.note })
+    const note = field({ name:'note',label:'考核备注（选填，考核者本人和管理员可见）',type:'textarea',required:false,max:1000,value:record?.note })
     return workForm([meta,lines,note],'确认记录',async (data,notice)=>{
       const input = value(data,'candidate').trim()
       const selected = people.filter(m=>input === format(m) || input === m.uid || input === m.name)
-      if (selected.length !== 1) {
+      if (examiner.role === 'admin' && selected.length !== 1) {
         message(notice,selected.length ? '有同名成员，请用 UID 选择' : '请从名单选择另一位在队成员',true)
         search.focus()
         return
       }
       await api(record ? `team/assessments/${record.id}` : 'team/assessments',{
-        method:record ? 'PUT' : 'POST',data:{ uid:selected[0].uid,hall:value(data,'hall'),scores,
+        method:record ? 'PUT' : 'POST',data:{ uid:selected[0]?.uid ?? (record && input===format(record) ? record.uid : input),hall:value(data,'hall'),scores,
           assessedAt:value(data,'assessedAt') + ':00+08:00',outcome:value(data,'outcome'),note:value(data,'note') },
       })
       dialog.close()
       await saved()
     },[summary])
   })
-  dialog.querySelector('h2')!.append(el('span','score-examiner',`考核者　${examiner.name}`))
+  dialog.querySelector('h2')!.append(el('span','score-examiner',`考核者　${examiner.name} · ${examiner.member?.assessmentGroup}`))
 }
 
 function verdict(outcome: Outcome) {
@@ -171,8 +171,8 @@ function history(records: Assessment[], admin?: { uid:string; edit:(item:Assessm
 }
 
 export async function myAssessments(ctx: WorkbenchContext, frame: HTMLElement) {
-  const records = await api<Assessment[]>('assessments',{signal:ctx.signal})
-  const passed = new Set(records.filter(row=>row.outcome !== 'failed').map(row=>row.hall))
+  const {records,halls:qualified} = await api<{records:Assessment[];halls:Hall[]}>('assessments',{signal:ctx.signal})
+  const passed = new Set(qualified)
   const section = el('section','work-section')
   const badges = el('div','work-actions')
   for (const hall of halls) {
@@ -188,7 +188,8 @@ export async function myAssessments(ctx: WorkbenchContext, frame: HTMLElement) {
 export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) {
   const read = () => api<AssessmentBook>('team/assessments',{signal:ctx.signal})
   let book = await read()
-  const uid = ctx.account!.uid
+  const admin = ctx.account!.role === 'admin'
+  const uid = ctx.account!.member?.examiner ? ctx.account!.uid : ''
   const feedback = flash()
   const main = el('section','work-section score-book')
   const top = el('div','work-split')
@@ -217,7 +218,8 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
   let matrix = false
   const historyTab = button('考核记录',()=>{ matrix=false; render() },'work-button work-small')
   const matrixTab = button('展厅资格',()=>{ matrix=true; render() },'work-button work-small')
-  views.append(historyTab,matrixTab)
+  views.append(historyTab)
+  if (admin) views.append(matrixTab)
   const create = button('录入考核',()=>scoring(ctx,book.members,saved,{hall:halls.find(item=>item===hall.value)}),'work-button work-primary')
   create.prepend(icon('plus'))
   const download = button('导出 Excel',async ()=>{
@@ -229,7 +231,8 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
     finally { download.disabled = false }
   })
   download.prepend(icon('download'))
-  actions.append(download,create)
+  if (admin) actions.append(download)
+  if (uid) actions.append(create)
   top.append(views,actions)
   filters.append(search,hall,outcome)
   main.append(top,filters,feedback,table)
@@ -239,15 +242,16 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
     historyTab.setAttribute('aria-pressed',String(!matrix))
     matrixTab.setAttribute('aria-pressed',String(matrix))
     hall.hidden = outcome.hidden = matrix
-    search.placeholder = matrix ? '搜索姓名或 UID' : '姓名、UID 或考核者'
+    search.placeholder = matrix ? '搜索姓名、UID、分组或考核者' : '姓名、UID 或考核者'
     search.setAttribute('aria-label',search.placeholder)
     const query = search.value.trim().toLowerCase()
     const matches = (text: string) => text.toLowerCase().includes(query)
     if (matrix) {
-      const members = book.members.filter(m=>matches(`${m.name} ${m.uid}`))
-      table.replaceChildren(rowsTable(['姓名','UID','部门',...halls],members.map(m=>[
-        m.name,m.uid,m.department,...halls.map(location=>{
+      const members = book.members.filter(m=>matches(`${m.name} ${m.uid} ${m.assessmentGroup} ${m.examiner?"考核者":""}`))
+      table.replaceChildren(rowsTable(['姓名','UID','部门','考核分组','考核者',...halls],members.map(m=>[
+        m.name,m.uid,m.department,m.assessmentGroup || '—',m.examiner ? '是' : '—',...halls.map(location=>{
           if (m.halls.includes(location)) {
+            if (!book.records.some(r=>r.uid===m.uid && r.hall===location && r.outcome!=='failed')) return '已通过（导入）'
             const passed = button('已通过',()=>{
               matrix = false
               search.value = m.uid
@@ -258,7 +262,7 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
             passed.setAttribute('aria-label',`查看${m.name}的${location}考核记录`)
             return passed
           }
-          if (m.uid === uid) return '—'
+          if (!uid || m.uid === uid) return '—'
           const add = button('＋ 评分',()=>scoring(ctx,book.members,saved,{member:m,hall:location}),'work-row-action')
           add.setAttribute('aria-label',`为${m.name}录入${location}考核`)
           return add

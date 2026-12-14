@@ -26,7 +26,15 @@ export type MemberStatus = typeof memberStatuses[number]
 export const registrationStatuses = ['registered', 'cancelled'] as const
 export const attendances = ['pending', 'attended', 'absent'] as const
 
+export const assessmentGroups = ['', '周五上午','周五下午','周六上午','周六下午','周日上午','周日下午'] as const
+
+export function roleLabel(role: Role, member?: Pick<Member,'examiner'|'assessmentGroup'> | null) {
+  return member?.examiner ? `${roleName[role]} · 考核者（${member.assessmentGroup}）` : roleName[role]
+}
+
 export interface Member {
+  assessmentGroup?: string
+  examiner?: boolean
   uid: string
   name: string
   department: string

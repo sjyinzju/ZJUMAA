@@ -107,8 +107,18 @@ export async function activities(ctx: WorkbenchContext, params: URLSearchParams)
   const selected = history ? scores : shifts
   selected.setAttribute('aria-current','page')
   tabs.append(shifts,scores)
+  if (ctx.account?.member?.examiner) {
+    const manage = link('考核管理',ctx.account.role === 'admin' ? pageHref('team',{view:'assessments'}) : pageHref('guides',{view:'manage'}))
+    tabs.append(manage)
+    if (params.get('view') === 'manage') {
+      selected.removeAttribute('aria-current')
+      manage.setAttribute('aria-current','page')
+      frame.append(tabs)
+      return (await import('./assessments')).assessmentBook(ctx,frame)
+    }
+  }
   frame.append(tabs)
-  if (ctx.account?.role === 'admin') {
+  if (ctx.account?.role === 'admin' && !(history && ctx.account.member?.examiner)) {
     const manage = link(history ? '考核管理' : '活动管理',pageHref('team',{ view:history ? 'assessments' : 'activities' }),'work-button')
     manage.prepend(icon('settings'))
     frame.querySelector('.work-heading')!.append(manage)

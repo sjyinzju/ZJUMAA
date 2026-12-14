@@ -53,7 +53,7 @@ const accountFields = `u.id, u.member_id, coalesce(m.uid,u.visitor_uid) AS uid,
     coalesce(m.name,u.username,u.display_name) AS display_name, coalesce(m.role,u.registration_role) AS role,
     u.state, u.password_hash, m.enabled,
     CASE WHEN m.id IS NOT NULL THEN jsonb_build_object('uid',m.uid,'name',m.name,'department',m.department,
-      'cohort',m.cohort,'status',m.status,'role',m.role,'enabled',m.enabled) END AS member`
+      'cohort',m.cohort,'status',m.status,'role',m.role,'enabled',m.enabled,'examiner',m.examiner,'assessmentGroup',m.assessment_group) END AS member`
 
 export async function hashPassword(value: string) {
   const salt = randomBytes(16)
@@ -159,6 +159,11 @@ export async function requireAccount(request: FastifyRequest, reply: FastifyRepl
 export async function requireStaff(request: FastifyRequest, reply: FastifyReply) {
   await requireAccount(request, reply)
   if (!request.account?.memberId) throw new HttpError(403, '此栏目面向志愿者')
+}
+
+export async function requireExaminer(request: FastifyRequest, reply: FastifyReply) {
+  await requireStaff(request,reply)
+  if (!request.account?.member?.examiner) throw new HttpError(403,'此操作需要考核者权限')
 }
 
 export async function requireAdmin(request: FastifyRequest, reply: FastifyReply) {

@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import writeXlsxFile from 'write-excel-file/node'
 import { z } from 'zod'
-import { canApplyMemberAction, memberActions, memberStatuses, roleName, volunteerCodeSummaryHeader,
+import { assessmentGroups, canApplyMemberAction, memberActions, memberStatuses, roleName, volunteerCodeSummaryHeader,
   type Member, type RegistrationApplication, type RosterIssue } from '../shared/workbench.ts'
 import { activityHistory, activitySummary } from './activities.ts'
 import { activatePendingAccount, issueVolunteerCodes, requireAdmin } from './auth.ts'
@@ -16,7 +16,7 @@ const batchInput = z.object({ uids: z.array(memberUid).min(1), action: z.enum([.
   department: label(80).optional(), cohort: label(80).optional() })
   .refine(({ action, department, cohort }) => action !== 'organization' || department || cohort, '请填写新的部门或批次')
 const assignments = { formalize: "status='formal'", promote: "role='admin'", remove: 'enabled=false,removed_at=now()' }
-const displayedMember = `m.uid,m.name,m.department,m.cohort,m.status,m.role,m.enabled,
+const displayedMember = `m.uid,m.name,m.department,m.cohort,m.status,m.role,m.enabled,m.examiner,m.assessment_group AS "assessmentGroup",
   EXISTS(SELECT 1 FROM users WHERE member_id=m.id) AS bound`
 const applicant = `member_id IS NULL AND registration_role IN ('volunteer','admin') AND password_hash IS NOT NULL`
 
@@ -99,15 +99,17 @@ export function teamRoutes(app: FastifyInstance) {
 
   app.put<{ Params: { uid: string } }>('/team/members/:uid', admin, async (request) => {
     const uid = memberUid.parse(request.params.uid)
-    const data = memberInput.parse(request.body)
+    const data = memberInput.extend({assessmentGroup:z.enum(assessmentGroups).optional(),examiner:z.boolean().optional()}).parse(request.body)
+    if (data.examiner && !data.assessmentGroup) throw new HttpError(400,'请选择考核分组')
+    if (request.account!.uid === uid && data.examiner && !request.account!.member?.examiner) throw new HttpError(403,'请由另一位管理员授予考核者权限')
     if (request.account!.uid === uid && !data.enabled) throw new HttpError(409, '请由另一位管理员停用你的账号')
     await transaction(async (db) => {
       const { rows: [old] } = await db.query<{ id: string; role: Member['role']; enabled: boolean }>(
         'SELECT id,role,enabled FROM members WHERE uid=$1 AND removed_at IS NULL FOR UPDATE', [uid])
       if (!old) throw new HttpError(404, '没有找到这位成员')
       if (data.role && data.role !== old.role) throw new HttpError(409, old.role === 'admin' ? '管理员不能降为志愿者' : '请使用设为管理员操作')
-      await db.query('UPDATE members SET name=$2,department=$3,cohort=$4,status=$5,enabled=$6 WHERE id=$1',
-        [old.id,data.name,data.department,data.cohort,data.status,data.enabled])
+      await db.query('UPDATE members SET name=$2,department=$3,cohort=$4,status=$5,enabled=$6,assessment_group=coalesce($7,assessment_group),examiner=coalesce($8,examiner) WHERE id=$1',
+        [old.id,data.name,data.department,data.cohort,data.status,data.enabled,data.assessmentGroup,data.examiner])
       if (old.enabled && !data.enabled) await revokeMemberAccess(db, [old.id])
     })
     return { ok: true }

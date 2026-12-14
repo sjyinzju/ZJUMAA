@@ -1,4 +1,4 @@
-import { activityNames, activityTypes, type Account, type Activity } from '../../shared/workbench'
+import { roleLabel, activityNames, activityTypes, type Account, type Activity } from '../../shared/workbench'
 import './profile.css'
 import { pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
@@ -6,13 +6,13 @@ import { museumCover } from './cover'
 import goosePhoto from './goose.webp'
 import { icon } from './icons'
 import { activityRecords } from './activity-calendar'
-import { button, el, field, link, memberStatus, message, modal, page, roleName, value, workForm } from './ui'
+import { button, el, field, link, memberStatus, message, modal, page, value, workForm } from './ui'
 
 export async function profile(ctx: WorkbenchContext) {
   const { account, history } = await api<{ account: Account; history: Activity[] }>('profile',{ signal:ctx.signal })
   const frame = page('个人中心',account.member ? '查看个人档案与馆内志愿服务记录。' : '查看个人档案与管理账号。')
   const heading = frame.querySelector('header')!
-  const { cover, title:displayName, body } = museumCover(account.name,roleName[account.role],goosePhoto,'馆藏 · 战国雁形尊')
+  const { cover, title:displayName, body } = museumCover(account.name,roleLabel(account.role,account.member),goosePhoto,'馆藏 · 战国雁形尊')
   if (account.member) {
     const documents = link('个人云文档',pageHref('knowledge',{ view:'mine' }),'work-cover-link')
     documents.prepend(icon('document'))
@@ -45,7 +45,8 @@ export async function profile(ctx: WorkbenchContext) {
   const dashboard = el('div','work-profile-dashboard')
   const panel = el('section','work-card work-profile-summary')
   const summary = el('dl','work-data')
-  const facts = [['UID',account.uid], ['账号身份',roleName[account.role]]]
+  const facts = [['UID',account.uid], ['账号身份',roleLabel(account.role,account.member)]]
+  if (account.member?.assessmentGroup && !account.member.examiner) facts.push(['考核分组',account.member.assessmentGroup])
   if (account.member) facts.push(['所属部门',account.member.department],['入队批次',account.member.cohort],['队员状态',memberStatus[account.member.status]])
   for (const [label,text] of facts) summary.append(el('dt','',label),el('dd','',text))
   panel.append(el('h2','',account.member ? '成员档案' : '账号档案'),summary)

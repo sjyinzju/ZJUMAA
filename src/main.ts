@@ -4,7 +4,7 @@ import './exhibition/style.css'
 import { renderAbout, showAboutSection } from './documents/about'
 import { currentHref, pageHref, pagesFor, readRoute } from './portal/routes'
 import { api, ApiError } from './workbench/api'
-import { roleName, type Account } from '../shared/workbench'
+import { roleLabel, type Account } from '../shared/workbench'
 import { icon } from './workbench/icons'
 
 const exhibition = document.querySelector<HTMLElement>('#exhibition')!
@@ -102,7 +102,7 @@ function renderWorkspaceNav(id: string) {
   const name = document.createElement('strong')
   name.textContent = account.name
   const role = document.createElement('span')
-  role.textContent = roleName[account.role]
+  role.textContent = roleLabel(account.role,account.member)
   identity.append(name,role)
   const logout = document.createElement('button')
   logout.type = 'button'

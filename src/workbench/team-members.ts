@@ -1,10 +1,10 @@
-import { canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
+import { roleLabel, assessmentGroups, canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
   type Activity, type Member, type MemberAction, type VolunteerCodeSummary } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { icon } from './icons'
 import { activityRecords } from './activity-calendar'
-import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, roleName, value, workForm } from './ui'
+import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, value, workForm } from './ui'
 import { wheelField, wheelGroup } from './wheel'
 
 const actionLabels = { formalize:'转正', promote:'设为管理员', remove:'删除' } satisfies Record<MemberAction, string>
@@ -34,9 +34,14 @@ function memberForm(dialog: HTMLDialogElement, member: Member | undefined, chang
       wheelField('status','志愿者状态',Object.entries(memberStatus),member?.status ?? 'intern'),
       ...(member ? [wheelField('enabled','在队状态',[['true','在队'],['false','停用账号']],String(member.enabled))] : []),
     ),
+    ...(member ? [wheelGroup(
+      wheelField('assessmentGroup','考核分组',assessmentGroups.map(g=>[g,g || '未分组']),member.assessmentGroup),
+      wheelField('examiner','考核者',[['false','否'],['true','是']],String(!!member.examiner)),
+    )] : []),
   ],member ? '确认保存' : '确认新增',async (data) => {
     await api(member ? `team/members/${member.uid}` : 'team/members', { method:member ? 'PUT' : 'POST', data:{
       name:value(data,'name'),department:value(data,'department'),cohort:value(data,'cohort'),status:value(data,'status'),
+      ...(member ? {assessmentGroup:value(data,'assessmentGroup'),examiner:value(data,'examiner')==='true'} : {}),
       enabled:member ? value(data,'enabled') === 'true' : true,
     } })
     dialog.close()
@@ -121,7 +126,7 @@ export async function memberDetails(frame: HTMLElement, uid: string, ctx: Workbe
   const controls = el('div','work-actions work-operations-end')
   controls.append(memberOperation(member,changed,() => ctx.go(pageHref('team'),true)))
   const identity = el('div','work-actions')
-  identity.append(el('h2','',member.name),el('span','work-tag',roleName[member.role]))
+  identity.append(el('h2','',member.name),el('span','work-tag',roleLabel(member.role,member)))
   head.append(identity,controls)
   const card = el('section','work-card')
   const facts = el('dl','work-data')
@@ -199,7 +204,7 @@ export function memberList(frame: HTMLElement, roster: Member[], changed: () => 
     const status = el('span','work-tag',!member.enabled ? '已停用' : member.bound ? '已绑定' : '待认领')
     status.dataset.tone = !member.enabled ? 'muted' : member.bound ? 'accent' : 'warning'
     return [checkBoxes[index],member.uid,link(member.name,pageHref('team',{ member:member.uid }),'work-text-link'),
-      member.department,member.cohort,memberStatus[member.status],roleName[member.role],status,memberOperation(member,changed)]
+      member.department,member.cohort,memberStatus[member.status],roleLabel(member.role,member),status,memberOperation(member,changed)]
   }),'暂无成员档案')
   if (roster.length) {
     table.classList.add('work-member-table')

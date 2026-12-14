@@ -55,6 +55,8 @@ export interface Assessment {
 }
 
 export interface Candidate {
+  assessmentGroup: string
+  examiner: boolean
   uid: string
   name: string
   department: string
