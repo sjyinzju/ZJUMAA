@@ -1,7 +1,7 @@
 import './assessments.css'
 import { availableOutcomes, average, criteria, outcomes, type Assessment, type AssessmentBook,
   type Candidate, type Hall, type Outcome } from '../../shared/assessment'
-import { halls, shanghaiTime } from '../../shared/schedule'
+import { hallLabel, halls, shanghaiTime } from '../../shared/schedule'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { icon } from './icons'
 import { button, displayDate, downloadFile, el, field, flash, message, modal, problem, rowsTable, value, workForm } from './ui'
@@ -85,7 +85,7 @@ function scoring(ctx: WorkbenchContext, candidates: Candidate[], saved: () => Pr
     const location = el('label','work-field')
     const select = el('select')
     select.name = 'hall'
-    for (const name of halls) select.add(new Option(name,name))
+    for (const name of halls) select.add(new Option(hallLabel(name),name))
     select.value = record?.hall ?? hall ?? halls[0]
     location.append(el('span','','考核展厅'),select)
     const now = shanghaiTime(new Date().toISOString())
@@ -142,7 +142,7 @@ function verdict(outcome: Outcome) {
 }
 
 function details(row: Assessment) {
-  modal(`${row.name} · ${row.hall}`,()=>{
+  modal(`${row.name} · ${hallLabel(row.hall)}`,()=>{
     const list = el('div','score-details')
     list.append(el('p','work-meta',`${displayDate(row.assessedAt)}　考核者 ${row.examiner}`))
     criteria.forEach((item,i)=>{
@@ -165,7 +165,7 @@ function history(records: Assessment[], admin?: { uid:string; edit:(item:Assessm
     const actions = el('div','work-actions')
     actions.append(button('评分明细',()=>details(row),'work-row-action'))
     if (admin && row.examinerUid === admin.uid) actions.append(button('修改',()=>admin.edit(row),'work-row-action'))
-    return [...(admin ? [row.name,row.uid] : []),row.hall,average(row.scores).toFixed(1),verdict(row.outcome),
+    return [...(admin ? [row.name,row.uid] : []),hallLabel(row.hall),average(row.scores).toFixed(1),verdict(row.outcome),
       displayDate(row.assessedAt),row.examiner,actions]
   }),'暂无考核记录','考核记录')
 }
@@ -176,7 +176,7 @@ export async function myAssessments(ctx: WorkbenchContext, frame: HTMLElement) {
   const section = el('section','work-section')
   const badges = el('div','work-actions')
   for (const hall of halls) {
-    const tag = el('span','work-tag',`${hall} · ${passed.has(hall) ? '已通过' : '未取得资格'}`)
+    const tag = el('span','work-tag',`${hallLabel(hall)} · ${passed.has(hall) ? '已通过' : '未取得资格'}`)
     if (!passed.has(hall)) tag.dataset.tone = 'muted'
     badges.append(tag)
   }
@@ -201,7 +201,7 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
   const hall = el('select')
   hall.setAttribute('aria-label','筛选展厅')
   hall.add(new Option('全部展厅',''))
-  for (const location of halls) hall.add(new Option(location,location))
+  for (const location of halls) hall.add(new Option(hallLabel(location),location))
   const outcome = el('select')
   outcome.setAttribute('aria-label','筛选考核结论')
   outcome.add(new Option('全部结论',''))
@@ -248,7 +248,7 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
     const matches = (text: string) => text.toLowerCase().includes(query)
     if (matrix) {
       const members = book.members.filter(m=>matches(`${m.name} ${m.uid} ${m.assessmentGroup} ${m.examiner?"考核者":""}`))
-      table.replaceChildren(rowsTable(['姓名','UID','部门','考核分组','考核者',...halls],members.map(m=>[
+      table.replaceChildren(rowsTable(['姓名','UID','部门','考核分组','考核者',...halls.map(hallLabel)],members.map(m=>[
         m.name,m.uid,m.department,m.assessmentGroup || '—',m.examiner ? '是' : '—',...halls.map(location=>{
           if (m.halls.includes(location)) {
             if (!book.records.some(r=>r.uid===m.uid && r.hall===location && r.outcome!=='failed')) return '已通过（导入）'
@@ -259,12 +259,12 @@ export async function assessmentBook(ctx: WorkbenchContext, frame: HTMLElement) 
               outcome.value = ''
               render()
             },'work-tag')
-            passed.setAttribute('aria-label',`查看${m.name}的${location}考核记录`)
+            passed.setAttribute('aria-label',`查看${m.name}的${hallLabel(location)}考核记录`)
             return passed
           }
           if (!uid || m.uid === uid) return '—'
           const add = button('＋ 评分',()=>scoring(ctx,book.members,saved,{member:m,hall:location}),'work-row-action')
-          add.setAttribute('aria-label',`为${m.name}录入${location}考核`)
+          add.setAttribute('aria-label',`为${m.name}录入${hallLabel(location)}考核`)
           return add
         }),
       ]),'暂无匹配成员','展厅资格'))

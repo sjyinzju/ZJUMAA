@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import writeXlsxFile, { type SheetData } from 'write-excel-file/node'
 import { z } from 'zod'
-import { addDays, nextMonday, periods, posts, scheduleDays, scheduleRows, seasons,
+import { addDays, hallLabel, nextMonday, periods, posts, scheduleDays, scheduleRows, seasons,
   type Schedule, type Season, type Shift } from '../shared/schedule.ts'
 import { attendances, registrationStatuses, type Activity, type Registration } from '../shared/workbench.ts'
 import { requireAdmin, requireStaff } from './auth.ts'
@@ -75,7 +75,7 @@ async function publish(week: string, season: Season, creator: string) {
 
 async function exportSchedule(sheet: Schedule) {
   if (!sheet.shifts.length) throw new HttpError(409,'该周还未发布')
-  const data: SheetData = [['日期','星期','时段','导览时间',...posts].map(value => ({
+  const data: SheetData = [['日期','星期','时段','导览时间',...posts.map(hallLabel)].map(value => ({
     type:String, value, fontWeight:'bold', backgroundColor:'#214C41', textColor:'#FFFFFF', align:'center', height:28,
   }))]
   for (const { date, weekday, period, time, cells } of scheduleRows(sheet)) {
@@ -86,7 +86,7 @@ async function exportSchedule(sheet: Schedule) {
     })))
   }
   return writeXlsxFile(data,{ sheet:'志愿者报名表', orientation:'landscape', stickyRowsCount:1, stickyColumnsCount:2,
-    columns:[15,9,9,17,...posts.map(()=>21)].map(width => ({width})) }).toBuffer()
+    columns:[15,9,9,17,...posts.map(()=>24)].map(width => ({width})) }).toBuffer()
 }
 
 const signup = z.object({ status:z.enum(registrationStatuses) })
@@ -109,11 +109,11 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
         WHERE member_id=$1 AND hall=$2 AND qualified_at<=$3
         UNION ALL SELECT 1 FROM registrations WHERE $4 AND member_id=$1 AND activity_id=$5 AND status='registered'`,
         [member.id,slot.location,slot.starts_at,!!edit,activity])
-      if (!eligibility.rowCount) throw new HttpError(409,`请先通过${slot.location}考核`)
+      if (!eligibility.rowCount) throw new HttpError(409,`请先通过${hallLabel(slot.location)}考核`)
       const other = await db.query(`SELECT a.location FROM registrations r JOIN activities a ON a.id=r.activity_id
         WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.starts_at=$2 AND a.id<>$3`,
         [member.id,slot.starts_at,activity])
-      if (other.rowCount) throw new HttpError(409,`同一时段已报${other.rows[0].location}，请先取消原导览`)
+      if (other.rowCount) throw new HttpError(409,`同一时段已报${hallLabel(other.rows[0].location)}，请先取消原导览`)
     }
     if (edit) {
       await db.query(`INSERT INTO registrations (activity_id,member_id,status,attendance,result) VALUES ($1,$2,$3,$4,$5)

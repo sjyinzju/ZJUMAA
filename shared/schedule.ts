@@ -1,5 +1,14 @@
 export const weekdays = ['周一','周二','周三','周四','周五','周六','周日']
 export const halls = ['一展厅','二展厅','三展厅','四展厅'] as const
+const exhibitionByHall = new Map([
+  ['一展厅','制器尚象'], ['二展厅','梅花知己'], ['四展厅','吴门四家'],
+])
+
+export function hallLabel(location: string) {
+  const exhibition = exhibitionByHall.get(location)
+  return exhibition ? `${location} · ${exhibition}` : location
+}
+
 export const posts = [...halls,'坐班']
 export const periods = [
   { name:'上午', start:'10:30', end:'11:30' },

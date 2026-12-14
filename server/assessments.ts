@@ -3,7 +3,7 @@ import writeXlsxFile, { type SheetData } from 'write-excel-file/node'
 import { z } from 'zod'
 import { availableOutcomes, average, criteria, outcomes, type Assessment, type AssessmentBook,
   type Candidate, type Outcome } from '../shared/assessment.ts'
-import { halls, shanghaiTime } from '../shared/schedule.ts'
+import { hallLabel, halls, shanghaiTime } from '../shared/schedule.ts'
 import { requireAdmin, requireExaminer, requireStaff } from './auth.ts'
 import { pool, transaction } from './db.ts'
 import { HttpError, id, label } from './http.ts'
@@ -65,10 +65,10 @@ async function exportAssessments() {
   const { records, members } = await scoreBook()
   const detail = worksheet('考核记录',
     ['被考核者','UID','考核时间','考核展厅','考核者','考核者 UID',...criteria.map(item=>item.title),'综合分','是否通过','考核备注'],
-    [16,12,22,13,16,14,...criteria.map(()=>17),10,22,45],
-    records.map(row=>[row.name,row.uid,shanghaiTime(row.assessedAt).replace('T',' '),row.hall,row.examiner,row.examinerUid,
+    [16,12,22,24,16,14,...criteria.map(()=>17),10,22,45],
+    records.map(row=>[row.name,row.uid,shanghaiTime(row.assessedAt).replace('T',' '),hallLabel(row.hall),row.examiner,row.examinerUid,
       ...row.scores,average(row.scores),outcomes[row.outcome],row.note]))
-  const matrix = worksheet('展厅资格',['姓名','UID','部门','入队批次','考核分组','考核者',...halls],[16,12,18,20,16,12,...halls.map(()=>14)],
+  const matrix = worksheet('展厅资格',['姓名','UID','部门','入队批次','考核分组','考核者',...halls.map(hallLabel)],[16,12,18,20,16,12,...halls.map(()=>24)],
     members.map(m=>[m.name,m.uid,m.department,m.cohort,m.assessmentGroup,m.examiner?'是':'否',...halls.map(hall=>m.halls.includes(hall) ? '已通过' : '未取得')]))
   return writeXlsxFile([detail,matrix]).toBuffer()
 }

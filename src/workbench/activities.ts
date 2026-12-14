@@ -1,5 +1,5 @@
 import './activities.css'
-import { addDays, posts, scheduleDays, scheduleRows, seasons, type Schedule, type Season, type Shift } from '../../shared/schedule'
+import { addDays, hallLabel, posts, scheduleDays, scheduleRows, seasons, type Schedule, type Season, type Shift } from '../../shared/schedule'
 import { attendances, type Registration } from '../../shared/workbench'
 import { pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
@@ -286,13 +286,13 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       const half = el('div','work-shift-time',period)
       half.append(el('small','',time))
       return [day,half,...cells.map((shift,i) => {
-        const role = posts[i] === '坐班' ? `${period}坐班` : `${posts[i]} · ${time}`
+        const role = posts[i] === '坐班' ? `${period}坐班` : `${hallLabel(posts[i])} · ${time}`
         return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview)
       })]
     })
     const headers = posts.map(location=>{
-      if (manage || !next || !shifts.some(shift=>shift.location === location && !shift.eligible)) return location
-      const column = el('span','',location)
+      if (manage || !next || !shifts.some(shift=>shift.location === location && !shift.eligible)) return hallLabel(location)
+      const column = el('span','',hallLabel(location))
       column.append(el('small','work-shift-locked','需通过考核'))
       return column
     })
