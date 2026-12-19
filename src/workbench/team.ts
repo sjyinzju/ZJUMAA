@@ -135,7 +135,7 @@ export async function team(ctx: WorkbenchContext, params: URLSearchParams) {
       const item = data.summary.find((row)=>row.type===type)
       const metric = el('div','work-stat')
       metric.append(el('span','',`${activityNames[type]}班次`),el('strong','',String(item?.activities ?? 0)),
-        el('small','',`报名 ${item?.registered ?? 0} · 参加 ${item?.attended ?? 0}`))
+        el('small','',`${type === 'guide' ? '排班' : '报名'} ${item?.registered ?? 0} · 参加 ${item?.attended ?? 0}`))
       stats.append(metric)
     }
     frame.append(stats)

@@ -1,5 +1,4 @@
 .work-schedule { margin-block-start: 1.6rem; }
-.work-shift-locked { display: block; font-weight: 400; color: var(--work-muted); }
 .work-schedule-details { margin-block: 1.45rem .95rem; }
 .work-schedule-details .work-meta { margin: 0; }
 .work-schedule .work-table-wrap { max-block-size: 72svh; }

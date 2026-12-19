@@ -43,7 +43,6 @@ export interface Shift {
   closed: boolean
   names: string[]
   mine: boolean
-  eligible: boolean
 }
 
 export interface Schedule {

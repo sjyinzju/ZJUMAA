@@ -130,8 +130,9 @@ function calendar(year: number, entries: Map<string,Activity[]>, selected: strin
 }
 
 function activityTable(records: Activity[]) {
-  return rowsTable(['活动','类别','时间','报名','参与情况','结果'], records.map(record => [record.title,
-    activityNames[record.type], `${dayKey(record.startsAt)} ${activityTime(record)}`, record.registration ? registrationName[record.registration] : '—',
+  return rowsTable(['活动','类别','时间','状态','参与情况','结果'], records.map(record => [record.title,
+    activityNames[record.type], `${dayKey(record.startsAt)} ${activityTime(record)}`,
+    record.type === 'guide' && record.registration === 'registered' ? '已排班' : record.registration ? registrationName[record.registration] : '—',
     record.attendance ? attendanceName[record.attendance] : '—', record.result || '—']), '本年度暂无活动记录','活动记录')
 }
 

@@ -12,6 +12,7 @@ const shortDate = (day: string) => day.slice(5).replace('-','/')
 
 function editShift(shift: Shift, title: string, people: Registration[], refresh: () => Promise<void>) {
   const path = `team/activities/${shift.id}`
+  const guide = shift.location !== '坐班'
   modal(title, dialog => {
     const body = el('div','work-roster')
     const feedback = flash()
@@ -31,8 +32,9 @@ function editShift(shift: Shift, title: string, people: Registration[], refresh:
       finally { toggle.disabled = false }
     },'work-button work-small')
 
-    async function save(row: Registration, status: 'registered' | 'cancelled', attendance = 'pending', result = '') {
-      await api(`${path}/registrations/${row.uid}`,{ method:'PUT',data:{ status, attendance, result } })
+    async function save(row: Registration, status: 'registered' | 'cancelled', attendance = 'pending', result = '', replace?: Registration) {
+      await api(`${path}/registrations/${row.uid}`,{ method:'PUT',data:{ status, attendance, result, replaceUid:replace?.uid } })
+      if (replace) replace.status = 'cancelled'
       Object.assign(row,{ status, attendance, result })
       message(feedback,'')
       search.value = ''
@@ -58,10 +60,13 @@ function editShift(shift: Shift, title: string, people: Registration[], refresh:
       if (row.status === 'registered') {
         const actions = el('div','work-actions')
         actions.append(button(attendanceName[row.attendance!],()=>edit(row),'work-button work-small'),
-          button('移除',()=>confirmAction(`从本班次移除${row.name}？`,'移除报名',()=>save(row,'cancelled','pending',row.result ?? '')),'work-row-action work-destructive'))
+          button('移除',()=>confirmAction(`从本班次移除${row.name}？`,'确认移除',()=>save(row,'cancelled','pending',row.result ?? '')),'work-row-action work-destructive'))
         line.append(actions)
       } else {
-        const add = button('添加',async () => {
+        const current = guide ? people.find(person=>person.status === 'registered') : undefined
+        const add = button(current ? '换人' : '添加',async () => {
+          if (current) return confirmAction(`将${current.name}换为${row.name}？`,'确认换人',
+            ()=>save(row,'registered','pending','',current),title)
           add.disabled = true
           try { await save(row,'registered') }
           catch (error) { message(feedback,problem(error),true) }
@@ -82,7 +87,7 @@ function editShift(shift: Shift, title: string, people: Registration[], refresh:
     }
     function render() {
       const active = people.filter(row => row.status === 'registered')
-      list.replaceChildren(el('strong','',`已报名 · ${active.length} 人`), ...active.map(memberLine))
+      list.replaceChildren(el('strong','',guide ? (active.length ? '本场导览' : '待安排') : `已报名 · ${active.length} 人`), ...active.map(memberLine))
       toggle.hidden = !!active.length
       find()
     }
@@ -176,34 +181,45 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       render()
     })
     const published = sheet.shifts.length > 0
-    const unchanged = published && season === sheet.season
-    const publish = button(unchanged ? '下周已发布' : published ? '更新下周排班' : '发布下周排班',async () => {
+    const redraw = published && season === sheet.season
+    const hasGuides = sheet.shifts.some(shift=>shift.location !== '坐班' && shift.names.length)
+    const label = redraw ? (hasGuides ? '重新抽签' : '导览抽签') : published ? '更新排班并抽签' : '发布下周并抽签'
+    const publish = button(label,() => {
+      if (redraw && hasGuides) {
+        confirmAction('重新抽取下周导览？','确认重新抽签',run,
+          '开放班次的导览名单将重新分配，包括手动调整的人选。坐班名单不变。')
+      } else void run()
+    },'work-button work-primary')
+    async function run() {
       loading = publish.disabled = select.disabled = true
       const request = ++revision
       try {
-        const updated = await api<Schedule>('team/activities',{method:'POST',signal,data:{week:sheet.week,season}})
+        const updated = await api<Schedule>('team/activities',{method:'POST',signal,data:{week:sheet.week,season,redraw}})
         if (revision !== request) return
         sheet = updated
         render()
-        message(feedback,`下周已发布，开放 ${sheet.shifts.filter(shift=>!shift.closed).length} 个班次`)
+        const tours = sheet.shifts.filter(shift=>shift.location !== '坐班' && !shift.closed)
+        const missing = tours.filter(shift=>!shift.names.length)
+        const halls = [...new Set(missing.map(shift=>shift.location))].join('、')
+        message(feedback,`已安排 ${tours.length-missing.length} 场导览` +
+          (missing.length ? `，${halls} 共 ${missing.length} 场待安排` : ''))
       } catch (error) { message(feedback,problem(error),true) }
       finally {
         publish.disabled = select.disabled = false
         if (revision === request) loading = false
       }
-    },'work-button work-primary')
-    publish.disabled = unchanged
+    }
     actions.append(select,publish)
     return actions
   }
 
   function exportButton() {
     const { week, nextWeek } = sheet
-    const download = button(week === nextWeek ? '导出下周报名表' : '导出报名表',async () => {
+    const download = button(week === nextWeek ? '导出下周排班表' : '导出排班表',async () => {
       download.disabled = true
       try {
         const file = await apiResponse(`team/activities/export?week=${week}`,{signal})
-        await downloadFile(file,`志愿者报名表-${week}.xlsx`)
+        await downloadFile(file,`志愿者排班表-${week}.xlsx`)
       } catch (error) { message(feedback,problem(error),true) }
       finally { download.disabled = false }
     },'work-button')
@@ -214,9 +230,10 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
   function cell(shift: Shift | undefined, title: string, open: boolean, preview: boolean) {
     if (preview || !shift) return el('span','work-shift-empty','—')
     const active = !shift.closed
-    const locked = active && !manage && open && !shift.mine && !shift.eligible
+    const guide = shift.location !== '坐班'
     const label = !active ? '未开放' : manage ? (shift.names.length ? '编辑' : '＋ 添加') :
-      locked ? '需通过考核' : open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
+      guide ? (shift.mine ? '我的导览' : shift.names.length ? '' : '待安排') :
+      open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
     const target = button('',async () => {
       const path = `activities/${shift.id}`
       const signup = async () => {
@@ -234,14 +251,14 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       } catch (error) { if (!signal.aborted) message(feedback,problem(error),true) }
       finally { target.disabled = false }
     },'work-shift')
-    target.disabled = !manage && (!active || !open || locked)
+    target.disabled = !manage && (guide || !active || !open)
     if (shift.mine && !manage) target.classList.add('is-mine')
     if (shift.names.length) {
       const names = el('span','work-shift-names')
       for (const name of shift.names) names.append(el('span','',name))
       target.append(names)
     }
-    if (label && !locked) target.append(el('small','',label))
+    if (label) target.append(el('small','',label))
     else if (!shift.names.length) target.append(el('small','','—'))
     target.setAttribute('aria-label',[title,shift.names.join('、'),label].filter(Boolean).join(' · '))
     return target
@@ -277,9 +294,11 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       board.replaceChildren(el('p','work-empty','该周尚未发布排班'))
       return
     }
-    const note = next ? `${shortDate(addDays(week,-1))} 周日 24:00 截止` : '报名已截止'
-    const mine = shifts.filter(shift => shift.mine).length
-    details.append(el('span','work-meta',manage ? note : `已报 ${mine} 个班次 · ${note}`))
+    const note = next ? `坐班报名 ${shortDate(addDays(week,-1))} 周日 24:00 截止` : '坐班报名已截止'
+    const mine = shifts.filter(shift => shift.mine)
+    const tours = mine.filter(shift => shift.location !== '坐班').length
+    details.append(el('span','work-meta',manage ? `导览每厅每场抽取 1 人 · ${note}` :
+      `我的导览 ${tours} 场 · 坐班 ${mine.length-tours} 次 · 导览抽签安排，调班请私信管理员 · ${note}`))
     const contents = rows.map(({date,weekday,period,time,cells}) => {
       const day = el('div','work-shift-date',weekday)
       day.append(el('small','',shortDate(date)))
@@ -290,13 +309,7 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
         return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview)
       })]
     })
-    const headers = posts.map(location=>{
-      if (manage || !next || !shifts.some(shift=>shift.location === location && !shift.eligible)) return hallLabel(location)
-      const column = el('span','',hallLabel(location))
-      column.append(el('small','work-shift-locked','需通过考核'))
-      return column
-    })
-    const table = rowsTable(['日期','时段 / 导览时间',...headers],contents,'','志愿者报名表')
+    const table = rowsTable(['日期','时段 / 导览时间',...posts.map(hallLabel)],contents,'','志愿者排班表')
     const previousTable = board.firstElementChild
     const scrollTop = previousTable?.scrollTop ?? 0
     board.replaceChildren(table)
