@@ -33,16 +33,17 @@ export async function activitySummary() {
     WHERE a.published AND NOT a.closed AND ${jobs} GROUP BY a.type`)).rows
 }
 
-async function schedule(week = nextMonday(), memberId?: string): Promise<Schedule> {
+async function schedule(week = nextMonday(), memberId?: string, admin = false): Promise<Schedule> {
   const { rows:shifts } = await pool.query<Shift>(`
     SELECT a.id,to_char(a.starts_at AT TIME ZONE 'Asia/Shanghai','YYYY-MM-DD') AS date,
       (extract(hour FROM a.starts_at AT TIME ZONE 'Asia/Shanghai') >= 12)::int AS period,
       a.location,a.closed,coalesce(array_agg(m.name ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL),'{}') AS names,
+      CASE WHEN $3 THEN array_agg(m.uid ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL) END AS uids,
       coalesce(bool_or(r.member_id=$2),false) AS mine
     FROM activities a
     LEFT JOIN registrations r ON r.activity_id=a.id AND r.status='registered'
     LEFT JOIN members m ON m.id=r.member_id
-    WHERE a.signup_until=$1 AND a.published AND ${jobs} GROUP BY a.id ORDER BY a.id`, [midnight(week),memberId])
+    WHERE a.signup_until=$1 AND a.published AND ${jobs} GROUP BY a.id ORDER BY a.id`, [midnight(week),memberId,admin])
   const friday = addDays(week,4)
   const vacation = shifts.some(shift => shift.date < friday)
   return { week, nextWeek:nextMonday(), season:vacation ? 'vacation' : 'term', shifts }
@@ -114,15 +115,20 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
     // One member can take both roles, but only one hall per tour.
     const { rows:[member] } = await db.query('SELECT id,enabled FROM members WHERE uid=$1 FOR UPDATE',[uid])
     if (!member || (!member.enabled && status === 'registered')) throw new HttpError(409,'该成员已停用')
-    if (slot.type === 'guide' && edit) {
-      const { rows:[current] } = await db.query(`SELECT m.uid FROM registrations r JOIN members m ON m.id=r.member_id
-        WHERE r.activity_id=$1 AND r.status='registered'`,[activity])
-      const expected = edit.replaceUid ?? (current || status === 'cancelled' ? uid : undefined)
-      if (current?.uid !== expected) {
-        throw new HttpError(409,'导览人选已变动，请重新打开班次')
+    if (edit && (status === 'cancelled' || edit.replaceUid)) {
+      const removed = await db.query(`UPDATE registrations r SET status='cancelled',attendance='pending'
+        FROM members m WHERE r.member_id=m.id AND m.uid=$2 AND r.activity_id=$1 AND r.status='registered'`,
+        [activity,status === 'cancelled' ? uid : edit.replaceUid])
+      if (!removed.rowCount) throw new HttpError(409,'排班已变动，请刷新后重试')
+      if (status === 'cancelled') return { status }
+      if (uid === edit.replaceUid || (await db.query(`SELECT 1 FROM registrations
+        WHERE activity_id=$1 AND member_id=$2 AND status='registered'`,[activity,member.id])).rowCount) {
+        throw new HttpError(409,'该成员已在本班次')
       }
     }
     if (status === 'registered' && slot.type === 'guide') {
+      if ((await db.query(`SELECT 1 FROM registrations WHERE activity_id=$1 AND member_id<>$2
+        AND status='registered'`,[activity,member.id])).rowCount) throw new HttpError(409,'导览人选已变动，请刷新后重试')
       // Keep attendance editable for an existing booking after a score correction.
       const eligibility = await db.query(`SELECT 1 FROM guide_qualifications
         WHERE member_id=$1 AND hall=$2 AND qualified_at<=$3
@@ -133,13 +139,11 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
         WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.starts_at=$2 AND a.id<>$3`,
         [member.id,slot.starts_at,activity])
       if (other.rowCount) throw new HttpError(409,`同一时段已安排${hallLabel(other.rows[0].location)}，请先调整原导览`)
-      if (edit?.replaceUid) await db.query(`UPDATE registrations SET status='cancelled',attendance='pending'
-        WHERE activity_id=$1 AND status='registered'`,[activity])
     }
     if (edit) {
       await db.query(`INSERT INTO registrations (activity_id,member_id,status,attendance,result) VALUES ($1,$2,$3,$4,$5)
         ON CONFLICT (activity_id,member_id) DO UPDATE SET status=$3,attendance=$4,result=$5`,
-        [activity,member.id,status,status === 'cancelled' ? 'pending' : edit.attendance,edit.result])
+        [activity,member.id,status,edit.attendance,edit.result])
     } else if (status === 'registered') {
       await db.query(`INSERT INTO registrations (activity_id,member_id) VALUES ($1,$2)
         ON CONFLICT (activity_id,member_id) DO UPDATE SET status='registered' WHERE registrations.attendance='pending'`,[activity,member.id])
@@ -156,7 +160,7 @@ export function activityRoutes(app: FastifyInstance) {
   const staff = { preHandler: requireStaff }
   const admin = { preHandler: requireAdmin }
   app.get('/activities', staff, request =>
-    schedule(weekQuery.parse(request.query).week,request.account!.memberId!))
+    schedule(weekQuery.parse(request.query).week,request.account!.memberId!,request.account!.role === 'admin'))
 
   app.put<{ Params: { id:string } }>('/activities/:id/registration', staff, request =>
     register(id.parse(request.params.id),request.account!.uid,signup.parse(request.body)))
@@ -166,7 +170,7 @@ export function activityRoutes(app: FastifyInstance) {
       week:monday, season:z.enum(Object.keys(seasons) as Season[]), redraw:z.boolean().default(false),
     }).parse(request.body)
     await publish(week,season,request.account!.id,redraw)
-    return schedule(week)
+    return schedule(week,request.account!.memberId!,true)
   })
 
   app.get('/team/activities/export', admin, async (request,reply) => {

@@ -10,97 +10,109 @@ import { wheelField } from './wheel'
 
 const shortDate = (day: string) => day.slice(5).replace('-','/')
 
-function editShift(shift: Shift, title: string, people: Registration[], refresh: () => Promise<void>) {
+function shiftControls(shift: Shift, title: string, refresh: () => Promise<void>, feedback: HTMLElement) {
   const path = `team/activities/${shift.id}`
   const guide = shift.location !== '坐班'
-  modal(title, dialog => {
-    const body = el('div','work-roster')
-    const feedback = flash()
-    const search = el('input')
-    search.type = 'search'
-    search.placeholder = shift.location === '坐班' ? '输入姓名或 UID 添加成员' : '按姓名或 UID 搜索已通过本厅考核的成员'
-    search.setAttribute('aria-label',search.placeholder)
-    const matches = el('div','work-roster-matches')
-    const list = el('div')
-    const toggle = button(shift.closed ? '开放此班次' : '关闭此班次', async () => {
-      toggle.disabled = true
-      try {
-        await api(path,{ method:'PUT',data:{ closed:!shift.closed } })
-        dialog.close()
+  const group = el('div','work-shift-controls')
+  group.setAttribute('role','group')
+  group.setAttribute('aria-label',title)
+
+  async function save(uid: string, status: 'registered' | 'cancelled', replaceUid?: string, data?: FormData) {
+    await api(`${path}/registrations/${uid}`,{method:'PUT',data:{
+      status, replaceUid, attendance:data ? value(data,'attendance') : 'pending', result:data ? value(data,'result') : '',
+    }})
+    await refresh()
+  }
+
+  async function open(uid?: string, replace = false) {
+    try {
+      const people = shift.closed ? [] : await api<Registration[]>(`${path}/registrations`)
+      const active = people.filter(row=>row.status==='registered')
+      const current = active.find(row=>row.uid===uid)
+      if (uid && !current) {
         await refresh()
-      } catch (error) { message(feedback,problem(error),true) }
-      finally { toggle.disabled = false }
-    },'work-button work-small')
-
-    async function save(row: Registration, status: 'registered' | 'cancelled', attendance = 'pending', result = '', replace?: Registration) {
-      await api(`${path}/registrations/${row.uid}`,{ method:'PUT',data:{ status, attendance, result, replaceUid:replace?.uid } })
-      if (replace) replace.status = 'cancelled'
-      Object.assign(row,{ status, attendance, result })
-      message(feedback,'')
-      search.value = ''
-      render()
-      await refresh()
-    }
-
-    function edit(row: Registration) {
-      modal(`登记 · ${row.name}`, editor => workForm([
-        wheelField('attendance','参与情况',attendances.map(item => [item,attendanceName[item]]),row.attendance!),
-        field({name:'result',label:'结果与备注',type:'textarea',required:false,value:row.result ?? '',max:1000}),
-      ],'保存记录',async data => {
-        await save(row,'registered',value(data,'attendance'),value(data,'result'))
-        editor.close()
-      }))
-    }
-
-    function memberLine(row: Registration) {
-      const line = el('div','work-split work-roster-member')
-      const identity = el('div','',row.name)
-      identity.append(el('div','work-meta',`${row.uid} · ${row.department} · ${row.cohort}`))
-      line.append(identity)
-      if (row.status === 'registered') {
-        const actions = el('div','work-actions')
-        actions.append(button(attendanceName[row.attendance!],()=>edit(row),'work-button work-small'),
-          button('移除',()=>confirmAction(`从本班次移除${row.name}？`,'确认移除',()=>save(row,'cancelled','pending',row.result ?? '')),'work-row-action work-destructive'))
-        line.append(actions)
-      } else {
-        const current = guide ? people.find(person=>person.status === 'registered') : undefined
-        const add = button(current ? '换人' : '添加',async () => {
-          if (current) return confirmAction(`将${current.name}换为${row.name}？`,'确认换人',
-            ()=>save(row,'registered','pending','',current),title)
-          add.disabled = true
-          try { await save(row,'registered') }
-          catch (error) { message(feedback,problem(error),true) }
-          finally { add.disabled = false }
-        },'work-button work-small')
-        line.append(add)
+        return message(feedback,'排班已变动，请重新选择',true)
       }
-      return line
-    }
+      if (current && !replace) {
+        modal(`登记 · ${current.name}`,dialog=>workForm([
+          el('p','work-meta',title),
+          wheelField('attendance','参与情况',attendances.map(item=>[item,attendanceName[item]]),current.attendance!),
+          field({name:'result',label:'结果与备注',type:'textarea',required:false,value:current.result ?? '',max:1000}),
+        ],'保存记录',async data=>{
+          await save(current.uid,'registered',undefined,data)
+          dialog.close()
+        }))
+        return
+      }
+      modal(current ? `替换 · ${current.name}` : title,dialog=>{
+        const body = el('div','work-roster')
+        const notice = flash()
+        if (current) body.append(el('p','work-meta',title))
+        if (!shift.closed) {
+          const toolbar = el('div','work-toolbar')
+          const search = el('input')
+          search.type = 'search'
+          search.placeholder = guide ? '搜索已通过本厅考核的成员' : '搜索姓名或 UID'
+          search.setAttribute('aria-label',search.placeholder)
+          const matches = el('div','work-roster-matches')
+          const candidates = people.filter(row=>row.enabled && row.status!=='registered')
+          function find() {
+            const key = search.value.trim()
+            matches.replaceChildren()
+            const found = candidates.filter(row=>row.name.includes(key) || row.uid.includes(key))
+            if (!found.length) matches.append(el('p','work-meta','暂无可选成员'))
+            for (const row of found) {
+              const line = el('div','work-split work-roster-member')
+              const identity = el('div','',row.name)
+              identity.append(el('div','work-meta',`${row.uid} · ${row.department} · ${row.cohort}`))
+              const choose = button(current ? '替换' : '添加',async ()=>{
+                const apply = async ()=>{
+                  await save(row.uid,'registered',current?.uid)
+                  dialog.close()
+                }
+                if (current) return confirmAction(`将${current.name}替换为${row.name}？`,'确认替换',apply,title)
+                choose.disabled = true
+                try { await apply() }
+                catch (error) { message(notice,problem(error),true) }
+                finally { choose.disabled = false }
+              },'work-button work-small')
+              line.append(identity,choose)
+              matches.append(line)
+            }
+          }
+          toolbar.append(search)
+          search.addEventListener('input',find)
+          body.append(toolbar,matches)
+          find()
+        }
+        body.append(notice)
+        if (!active.length) body.append(button(shift.closed ? '开放此班次' : '关闭此班次',async ()=>{
+          try {
+            await api(path,{method:'PUT',data:{closed:!shift.closed}})
+            dialog.close()
+            await refresh()
+          } catch (error) { message(notice,problem(error),true) }
+        },'work-button work-small'))
+        return body
+      })
+    } catch (error) { message(feedback,problem(error),true) }
+  }
 
-    function find() {
-      const key = search.value.trim()
-      matches.replaceChildren()
-      if (!key) return
-      const found = people.filter(row => row.enabled && row.status !== 'registered' && (row.name.includes(key) || row.uid.includes(key)))
-      matches.append(...found.map(memberLine))
-      if (!found.length) matches.append(el('p','work-meta','未找到可添加的成员'))
-    }
-    function render() {
-      const active = people.filter(row => row.status === 'registered')
-      list.replaceChildren(el('strong','',guide ? (active.length ? '本场导览' : '待安排') : `已报名 · ${active.length} 人`), ...active.map(memberLine))
-      toggle.hidden = !!active.length
-      find()
-    }
-    if (!shift.closed) {
-      const toolbar = el('div','work-toolbar')
-      toolbar.append(search)
-      search.addEventListener('input',find)
-      body.append(toolbar,matches,list)
-      render()
-    }
-    body.append(feedback,toggle)
-    return body
+  shift.names.forEach((name,i)=>{
+    const uid = shift.uids![i]
+    const member = el('div','work-shift-person')
+    const who = button(name,()=>open(uid),'work-shift-name')
+    who.title = `登记出勤 · ${name}（${uid}）`
+    const actions = el('div','work-shift-actions')
+    const remove = button('删除',()=>confirmAction(`从本班次删除${name}？`,'确认删除',
+      ()=>save(uid,'cancelled'),title),'work-row-action work-destructive')
+    const replace = button('替换',()=>open(uid,true),'work-row-action')
+    actions.append(remove,replace)
+    member.append(who,actions)
+    group.append(member)
   })
+  if (!guide || !shift.names.length) group.append(button(shift.closed ? '未开放' : '＋ 添加',()=>open(),'work-row-action'))
+  return group
 }
 
 export async function activities(ctx: WorkbenchContext, params: URLSearchParams) {
@@ -229,9 +241,10 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
 
   function cell(shift: Shift | undefined, title: string, open: boolean, preview: boolean) {
     if (preview || !shift) return el('span','work-shift-empty','—')
+    if (manage) return shiftControls(shift,title,load,feedback)
     const active = !shift.closed
     const guide = shift.location !== '坐班'
-    const label = !active ? '未开放' : manage ? (shift.names.length ? '编辑' : '＋ 添加') :
+    const label = !active ? '未开放' :
       guide ? (shift.mine ? '我的导览' : shift.names.length ? '' : '待安排') :
       open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
     const target = button('',async () => {
@@ -242,17 +255,14 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       }
       target.disabled = true
       try {
-        if (manage) {
-          const people = shift.closed ? [] : await api<Registration[]>(`team/${path}/registrations`,{signal})
-          editShift(shift,title,people,load)
-        } else if (shift.mine) {
+        if (shift.mine) {
           confirmAction('取消报名？','取消报名',signup,title)
         } else await signup()
       } catch (error) { if (!signal.aborted) message(feedback,problem(error),true) }
       finally { target.disabled = false }
     },'work-shift')
-    target.disabled = !manage && (guide || !active || !open)
-    if (shift.mine && !manage) target.classList.add('is-mine')
+    target.disabled = guide || !active || !open
+    if (shift.mine) target.classList.add('is-mine')
     if (shift.names.length) {
       const names = el('span','work-shift-names')
       for (const name of shift.names) names.append(el('span','',name))
@@ -309,7 +319,14 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
         return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview)
       })]
     })
-    const table = rowsTable(['日期','时段 / 导览时间',...posts.map(hallLabel)],contents,'','志愿者排班表')
+    const headers = posts.map(location=>{
+      const [hall,show] = hallLabel(location).split(' · ')
+      if (!show) return hall
+      const label = el('span','',hall)
+      label.append(el('span','work-shift-exhibition',show))
+      return label
+    })
+    const table = rowsTable(['日期','时段 / 导览时间',...headers],contents,'','志愿者排班表')
     const previousTable = board.firstElementChild
     const scrollTop = previousTable?.scrollTop ?? 0
     board.replaceChildren(table)

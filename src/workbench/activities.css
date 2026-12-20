@@ -5,6 +5,7 @@
 .work-schedule .work-table { table-layout: fixed; font-variant-numeric: tabular-nums; }
 .work-schedule .work-table :is(td,th) { padding: 0; text-align: center; }
 .work-schedule .work-table th { padding-block: .7rem; font-size: .82rem; }
+.work-shift-exhibition::before { content: ' · '; }
 .work-schedule th:first-child { width: 5rem; }
 .work-schedule th:nth-child(2) { width: 8rem; }
 .work-schedule :is(th,td) + :is(th,td) { border-inline-start: 1px solid var(--work-line); }
@@ -44,6 +45,28 @@
 .work-shift:is(:hover:not(:disabled), :focus-visible) { background: var(--work-wash); outline-offset: -3px; }
 .work-shift.is-mine { background: #dfeddf; box-shadow: inset 0 0 0 1px #94b39b; font-weight: 650; }
 .work-shift.is-mine small { font-weight: 500; color: var(--work-accent); }
+.work-shift-controls { padding-block: .55rem .25rem; font-size: .82rem; white-space: normal; }
+.work-shift-person + .work-shift-person { border-block-start: 1px solid var(--work-line); padding-block-start: .5rem; }
+.work-shift-name {
+  padding: .1rem .25rem;
+  border: 0;
+  background: transparent;
+  font: 700 1.13rem/1.45 var(--work-sans);
+  color: var(--work-ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}
+.work-shift-name:hover { text-decoration: underline; text-underline-offset: .2em; }
+.work-shift-actions { display: flex; justify-content: center; gap: .35rem; }
+.work-shift-actions button { min-inline-size: 2.6rem; }
+.work-shift-actions button + button { position: relative; }
+.work-shift-actions button + button::before {
+  content: '';
+  position: absolute;
+  inset: 30% auto 30% -.18rem;
+  border-inline-start: 1px solid var(--work-line);
+}
 .work-roster .work-toolbar > input { width: 100%; }
 .work-roster-matches:not(:empty) {
   max-block-size: 30svh;
@@ -62,6 +85,9 @@
   .work-schedule .work-table tr { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); }
   .work-schedule .work-table :is(th,td):nth-child(-n+2) { width: auto; }
   .work-schedule .work-table th:nth-child(-n+2) { display: none; }
+  .work-schedule .work-table th { display: grid; place-items: center; }
+  .work-shift-exhibition { display: block; font-size: .74rem; font-weight: 500; }
+  .work-shift-exhibition::before { content: none; }
   .work-schedule .work-table :is(th,td):nth-child(3) { border-inline-start: 0; }
   .work-schedule .work-table td { height: auto; }
   .work-schedule .work-table td:nth-child(-n+2) { padding: .45rem .6rem; background: #edf1e9; }
@@ -71,6 +97,11 @@
   .work-shift-time small::before { content: '导览 '; }
   .work-shift { font-size: .8rem; }
   .work-shift small { font-size: .75rem; }
+  .work-shift-name { font-size: 1rem; padding-inline: 0; }
+  .work-shift-controls { font-size: .75rem; min-width: 0; }
+  .work-shift-actions { gap: 0; }
+  .work-shift-actions button { min-inline-size: 0; width: 50%; padding-inline: 0; }
+  .work-shift-actions button + button::before { left: 0; }
   .work-schedule > .work-split > .work-actions { gap: .4rem; }
   .work-schedule select.work-button { padding-inline: .45rem; }
 }

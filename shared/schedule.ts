@@ -42,6 +42,7 @@ export interface Shift {
   location: string
   closed: boolean
   names: string[]
+  uids: string[] | null
   mine: boolean
 }
 
