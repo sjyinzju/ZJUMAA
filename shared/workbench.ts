@@ -63,6 +63,11 @@ export interface Account {
   member: Member | null
 }
 
+export interface ServiceHistory {
+  history: Activity[]
+  imported: Record<ActivityType,number> | null
+}
+
 export interface Activity {
   id: string
   type: keyof typeof activityNames

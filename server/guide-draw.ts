@@ -69,12 +69,16 @@ export async function drawGuides(db: Connection, cutoff: string, added?: string[
   if (!tours.length) throw new HttpError(409,'下周没有开放的导览班次')
   const targets = new Set(added ?? tours.map(tour=>tour.id))
   const { rows:history } = await db.query<History>(`
-    SELECT r.member_id AS id,count(*)::int AS total,
-      bool_or(a.starts_at >= $1::timestamptz - interval '7 days') AS previous
-    FROM registrations r JOIN activities a ON a.id=r.activity_id
-    WHERE a.type='guide' AND a.published AND NOT a.closed AND a.starts_at<$1
-      AND r.status='registered' AND r.attendance<>'absent'
-    GROUP BY r.member_id`,[cutoff])
+    WITH scheduled AS (
+      SELECT r.member_id,count(*)::int AS total,
+        bool_or(a.starts_at >= $1::timestamptz - interval '7 days') AS previous
+      FROM registrations r JOIN activities a ON a.id=r.activity_id
+      WHERE a.type='guide' AND a.published AND NOT a.closed AND a.starts_at<$1
+        AND r.status='registered' AND r.attendance<>'absent'
+      GROUP BY r.member_id
+    )
+    SELECT member_id AS id,coalesce(total,0)+coalesce(guide,0) AS total,coalesce(previous,false) AS previous
+    FROM scheduled FULL JOIN imported_service_totals USING(member_id)`,[cutoff])
   const assignments = allocate(tours,history,targets)
   if (!added) {
     // Only replace next week's provisional assignments, never attendance records.

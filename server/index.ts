@@ -71,7 +71,7 @@ app.register(async (api) => {
   })
   api.get('/profile', { preHandler: requireAccount }, async (request) => {
     const { name, uid, role, member, memberId } = request.account!
-    return { account: { name, uid, role, member }, history: memberId ? await activityHistory(memberId) : [] }
+    return { account: { name, uid, role, member }, ...await activityHistory(memberId) }
   })
   api.get<{ Params: { type: string } }>('/public/:type', async (request) => {
     const type = z.enum(['collection','exhibition','introduction']).parse(request.params.type)

@@ -3,7 +3,7 @@ import writeXlsxFile, { type SheetData } from 'write-excel-file/node'
 import { z } from 'zod'
 import { addDays, hallLabel, nextMonday, periods, posts, scheduleDays, scheduleRows, seasons,
   type Schedule, type Season, type Shift } from '../shared/schedule.ts'
-import { attendances, registrationStatuses, type Activity, type Registration } from '../shared/workbench.ts'
+import { attendances, registrationStatuses, type Activity, type Registration, type ServiceHistory } from '../shared/workbench.ts'
 import { requireAdmin, requireStaff } from './auth.ts'
 import { pool, transaction } from './db.ts'
 import { drawGuides } from './guide-draw.ts'
@@ -14,10 +14,15 @@ const weekQuery = z.object({ week:monday.optional() })
 const midnight = (day: string) => `${day}T00:00:00+08:00`
 const jobs = "type IN ('guide','duty')"
 
-export async function activityHistory(memberId: string) {
-  return (await pool.query<Activity>(`SELECT a.id,a.type,a.title,a.starts_at AS "startsAt",
-    r.status AS registration,r.attendance,r.result FROM registrations r
-    JOIN activities a ON a.id=r.activity_id WHERE r.member_id=$1 ORDER BY a.starts_at DESC,a.id DESC`, [memberId])).rows
+export async function activityHistory(memberId: string | null): Promise<ServiceHistory> {
+  if (!memberId) return { history:[], imported:null }
+  const [records,counts] = await Promise.all([
+    pool.query<Activity>(`SELECT a.id,a.type,a.title,a.starts_at AS "startsAt",
+      r.status AS registration,r.attendance,r.result FROM registrations r
+      JOIN activities a ON a.id=r.activity_id WHERE r.member_id=$1 ORDER BY a.starts_at DESC,a.id DESC`,[memberId]),
+    pool.query('SELECT guide,duty FROM imported_service_totals WHERE member_id=$1',[memberId]),
+  ])
+  return { history:records.rows, imported:counts.rows[0] ?? null }
 }
 
 export async function activitySummary() {

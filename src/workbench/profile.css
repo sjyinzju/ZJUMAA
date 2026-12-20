@@ -5,8 +5,6 @@
   margin-block-start: 1rem;
 }
 .work-profile-dashboard > .work-card { margin: 0; }
-.work-profile-service .work-text-link { font-size: .85rem; font-weight: 600; text-decoration: none; }
-.work-profile-service .work-text-link:hover { text-decoration: underline; }
 @media (max-width: 650px) {
   .work-profile-dashboard { grid-template-columns: 1fr; }
 }

@@ -1,15 +1,15 @@
-import { roleLabel, activityNames, activityTypes, type Account, type Activity } from '../../shared/workbench'
+import { roleLabel, type Account, type ServiceHistory } from '../../shared/workbench'
 import './profile.css'
 import { pageHref } from '../portal/routes'
 import { api, type WorkbenchContext } from './api'
 import { museumCover } from './cover'
 import goosePhoto from './goose.webp'
 import { icon } from './icons'
-import { activityRecords } from './activity-calendar'
+import { activityRecords, serviceSummary } from './activity-calendar'
 import { button, el, field, link, memberStatus, message, modal, page, value, workForm } from './ui'
 
 export async function profile(ctx: WorkbenchContext) {
-  const { account, history } = await api<{ account: Account; history: Activity[] }>('profile',{ signal:ctx.signal })
+  const { account, history, imported } = await api<ServiceHistory & {account: Account}>('profile',{ signal:ctx.signal })
   const frame = page('个人中心',account.member ? '查看个人档案与馆内志愿服务记录。' : '查看个人档案与管理账号。')
   const heading = frame.querySelector('header')!
   const { cover, title:displayName, body } = museumCover(account.name,roleLabel(account.role,account.member),goosePhoto,'馆藏 · 战国雁形尊')
@@ -53,20 +53,7 @@ export async function profile(ctx: WorkbenchContext) {
   dashboard.append(panel)
   frame.append(cover,dashboard)
   if (account.member) {
-    const service = el('section','work-card work-profile-service')
-    const serviceHead = el('div','work-split')
-    const activities = link('查看活动',pageHref('guides'),'work-text-link')
-    activities.append(icon('arrow'))
-    serviceHead.append(el('h2','','志愿服务'),activities)
-    const stats = el('div','work-stats')
-    for (const type of activityTypes) {
-      const metric = el('div','work-stat')
-      const total = history.filter((item) => item.type === type && item.attendance === 'attended').length
-      metric.append(el('span','',activityNames[type]),el('strong','',String(total)),el('span','work-stat-unit','次参加'))
-      stats.append(metric)
-    }
-    service.append(serviceHead,stats)
-    dashboard.append(service)
+    dashboard.append(serviceSummary(history,imported))
     const records = el('section','work-section')
     records.append(el('h2','','活动记录'), activityRecords(history))
     frame.append(records)

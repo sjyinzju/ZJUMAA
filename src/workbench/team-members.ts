@@ -1,9 +1,9 @@
 import { roleLabel, assessmentGroups, canApplyMemberAction, memberActions, volunteerCodeSummaryHeader,
-  type Activity, type Member, type MemberAction, type VolunteerCodeSummary } from '../../shared/workbench'
+  type ServiceHistory, type Member, type MemberAction, type VolunteerCodeSummary } from '../../shared/workbench'
 import { currentHref, pageHref } from '../portal/routes'
 import { api, apiResponse, type WorkbenchContext } from './api'
 import { icon } from './icons'
-import { activityRecords } from './activity-calendar'
+import { activityRecords, serviceSummary } from './activity-calendar'
 import { button, confirmAction, downloadFile, el, field, link, memberStatus, message, modal, operationButton, operationTable, value, workForm } from './ui'
 import { wheelField, wheelGroup } from './wheel'
 
@@ -120,7 +120,7 @@ function memberOperation(member: Member, changed: () => void, removed = changed)
 }
 
 export async function memberDetails(frame: HTMLElement, uid: string, ctx: WorkbenchContext) {
-  const { member, history } = await api<{ member: Member; history: Activity[] }>(`team/members/${encodeURIComponent(uid)}`,{ signal:ctx.signal })
+  const { member, history, imported } = await api<ServiceHistory & {member: Member}>(`team/members/${encodeURIComponent(uid)}`,{ signal:ctx.signal })
   const changed = () => ctx.go(currentHref(),true)
   const head = el('div','work-split')
   const controls = el('div','work-actions work-operations-end')
@@ -139,7 +139,7 @@ export async function memberDetails(frame: HTMLElement, uid: string, ctx: Workbe
   card.append(head,facts)
   const section = el('section','work-section')
   section.append(el('h2','','活动记录'),activityRecords(history))
-  frame.append(link('返回成员档案',pageHref('team'),'work-team-back work-text-link'),card,section)
+  frame.append(link('返回成员档案',pageHref('team'),'work-team-back work-text-link'),card,serviceSummary(history,imported),section)
   return frame
 }
 

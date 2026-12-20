@@ -94,7 +94,7 @@ export function teamRoutes(app: FastifyInstance) {
       WHERE m.uid=$1 AND m.removed_at IS NULL`, [memberUid.parse(request.params.uid)])
     if (!row) throw new HttpError(404, '没有找到这位成员')
     const { id, ...member } = row
-    return { member, history: await activityHistory(id) }
+    return { member, ...await activityHistory(id) }
   })
 
   app.put<{ Params: { uid: string } }>('/team/members/:uid', admin, async (request) => {

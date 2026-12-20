@@ -1,7 +1,8 @@
 import './activity-calendar.css'
-import { activityNames, type Activity } from '../../shared/workbench'
+import { icon } from './icons'
+import { activityNames, activityTypes, type Activity, type ServiceHistory } from '../../shared/workbench'
 import { periods, shanghaiTime, weekdays } from '../../shared/schedule'
-import { attendanceName, button, el, registrationName, rowsTable } from './ui'
+import { attendanceName, button, el, registrationName, modal, rowsTable } from './ui'
 
 const marks = {
   attended: '参加 1 次', multiple: '参加多次', pending: '待登记', absent: '缺席', cancelled: '已取消',
@@ -129,11 +130,36 @@ function calendar(year: number, entries: Map<string,Activity[]>, selected: strin
   return view
 }
 
-function activityTable(records: Activity[]) {
+function activityTable(records: Activity[], empty = '本年度暂无活动记录') {
   return rowsTable(['活动','类别','时间','状态','参与情况','结果'], records.map(record => [record.title,
     activityNames[record.type], `${dayKey(record.startsAt)} ${activityTime(record)}`,
     record.type === 'guide' && record.registration === 'registered' ? '已排班' : record.registration ? registrationName[record.registration] : '—',
-    record.attendance ? attendanceName[record.attendance] : '—', record.result || '—']), '本年度暂无活动记录','活动记录')
+    record.attendance ? attendanceName[record.attendance] : '—', record.result || '—']), empty,'活动记录')
+}
+
+export function serviceSummary(history: Activity[], imported: ServiceHistory['imported']) {
+  const service = el('section','work-card')
+  const header = el('div','work-split')
+  const show = button('查看活动',()=>modal('活动明细',dialog=>{
+    dialog.classList.add('work-service-details')
+    const body = el('div')
+    if (imported) body.append(el('p','work-meta',`导入 · 导览 ${imported.guide} 次 · 坐班 ${imported.duty} 次`))
+    if (history.length || !imported) body.append(activityTable(history,'暂无活动记录'))
+    return body
+  }),'work-row-action work-text-link')
+  show.append(icon('arrow'))
+  header.append(el('h2','','志愿服务'),show)
+  const stats = el('div','work-stats')
+  for (const type of activityTypes) {
+    const metric = el('div','work-stat')
+    const attended = history.filter(item=>item.type === type && item.attendance === 'attended').length
+    const total = attended + (imported?.[type] ?? 0)
+    metric.append(el('span','',activityNames[type]),el('strong','',String(total)),el('span','work-stat-unit','次'))
+    if (imported) metric.append(el('small','',`导入 ${imported[type]} 次`))
+    stats.append(metric)
+  }
+  service.append(header,stats)
+  return service
 }
 
 export function activityRecords(history: Activity[]) {
