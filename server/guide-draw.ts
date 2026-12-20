@@ -2,95 +2,100 @@ import { randomInt } from 'node:crypto'
 import type { Connection } from './db.ts'
 import { HttpError } from './http.ts'
 
-interface Tour {
+interface Candidate {
   id: string
-  time: string
-  member: string | null
-  candidates: string[]
-}
-
-interface History {
-  id: string
-  total: number
+  hall: string
+  qualified: Date
   previous: boolean
+  total: number
+  last: string | null
+  visits: number
 }
 
-// Start with the smallest pools so multi-hall guides remain available where needed.
-function allocate(tours: Tour[], history: History[], targets: Set<string>) {
-  const past = new Map(history.map(row=>[row.id,row]))
-  const week = new Map<string,number>()
-  const taken = new Map<string,Map<string,Tour>>()
-  function assign(tour: Tour, id: string) {
-    if (!taken.has(tour.time)) taken.set(tour.time,new Map())
-    taken.get(tour.time)!.set(id,tour)
-    week.set(id,(week.get(id) ?? 0)+1)
-  }
-  for (const tour of tours) {
-    if (tour.member && !targets.has(tour.id)) assign(tour,tour.member)
-  }
-
-  const choices = new Map<Tour,string>()
-  function draw(tour: Tour, visited: Set<Tour>): boolean {
-    if (visited.has(tour)) return false
-    visited.add(tour)
-    const busy = taken.get(tour.time)
-    const ranked = tour.candidates.map(id=>({
-      id, count:week.get(id) ?? 0, previous:Number(past.get(id)?.previous ?? false),
-      total:past.get(id)?.total ?? 0, lot:randomInt(0x100000000),
-    })).sort((a,b)=>a.count-b.count || a.previous-b.previous || a.total-b.total || a.lot-b.lot)
-    let winner = ranked.find(person=>!busy?.has(person.id))
-    // If all are busy, try moving a simultaneous draw, never a fixed assignment.
-    if (!winner) winner = ranked.find(({id})=>{
-      const other = busy?.get(id)
-      return other && targets.has(other.id) && draw(other,visited)
-    })
-    if (!winner) return false
-    const old = choices.get(tour)
-    if (old) week.set(old,week.get(old)!-1)
-    choices.set(tour,winner.id)
-    assign(tour,winner.id)
-    return true
-  }
-  const open = tours.filter(tour=>targets.has(tour.id))
-  open.sort((a,b)=>a.candidates.length-b.candidates.length)
-  for (const tour of open) draw(tour,new Set())
-  return Array.from(choices,([tour,member])=>({activity:tour.id,member}))
+interface Seat {
+  start: string
+  hall: string
+  closed: boolean
+  member?: string
 }
 
-export async function drawGuides(db: Connection, cutoff: string, added?: string[]) {
-  if (added && !added.length) return
-  const { rows:tours } = await db.query<Tour>(`
-    SELECT a.id,a.starts_at::text AS time,r.member_id AS member,
-      ARRAY(SELECT q.member_id FROM guide_qualifications q JOIN members m ON m.id=q.member_id
-        WHERE m.enabled AND q.hall=a.location AND q.qualified_at<=a.starts_at) AS candidates
-    FROM activities a LEFT JOIN registrations r ON r.activity_id=a.id AND r.status='registered'
-    WHERE a.signup_until=$1 AND a.type='guide' AND a.published AND NOT a.closed
-    ORDER BY a.starts_at,a.id`,[cutoff])
-  if (!tours.length) throw new HttpError(409,'下周没有开放的导览班次')
-  const targets = new Set(added ?? tours.map(tour=>tour.id))
-  const { rows:history } = await db.query<History>(`
-    WITH scheduled AS (
-      SELECT r.member_id,count(*)::int AS total,
-        bool_or(a.starts_at >= $1::timestamptz - interval '7 days') AS previous
-      FROM registrations r JOIN activities a ON a.id=r.activity_id
+interface Plan {
+  seats: Seat[]
+  cost: number[]
+}
+
+function better(a: Plan, b: Plan | undefined) {
+  if (!b) return true
+  for (let i=0;i<a.cost.length;i++) {
+    if (a.cost[i] !== b.cost[i]) return a.cost[i]<b.cost[i]
+  }
+  return false
+}
+
+// Each mask covers a subset of the six sessions. Process each person once,
+// so a multi-hall qualification can never produce a second weekend assignment.
+function allocate(seats: Seat[], members: Map<string,Candidate[]>) {
+  const plans = new Map<number,Plan>([[0,{seats,cost:[0,0,0,0,0,0]}]])
+  for (const options of members.values()) {
+    const before = [...plans]
+    for (const c of options) {
+      const cost = [-1,Number(c.previous),c.total,Number(c.last===c.hall),c.visits,randomInt(0x100000000)]
+      seats.forEach((seat,i)=>{
+        if (seat.closed || seat.hall!==c.hall || c.qualified.getTime()>Date.parse(seat.start)) return
+        const bit = 1<<i
+        for (const [mask,plan] of before) {
+          if (mask & bit) continue
+          const next = {seats:plan.seats.slice(),cost:plan.cost.map((value,j)=>value+cost[j])}
+          if (!better(next,plans.get(mask|bit))) continue
+          next.seats[i] = {...seat,member:c.id}
+          plans.set(mask|bit,next)
+        }
+      })
+    }
+  }
+  return [...plans.values()].reduce((best,plan)=>better(plan,best) ? plan : best)
+}
+
+export async function drawGuides(db: Connection, cutoff: string, starts: string[], closed: Map<number,string>) {
+  const { rows } = await db.query<Candidate>(`
+    WITH history AS (
+      SELECT r.member_id,a.location,a.starts_at FROM registrations r JOIN activities a ON a.id=r.activity_id
       WHERE a.type='guide' AND a.published AND NOT a.closed AND a.starts_at<$1
         AND r.status='registered' AND r.attendance<>'absent'
-      GROUP BY r.member_id
+    ), summary AS (
+      SELECT member_id,count(*)::int AS total,max(starts_at) >= $1::timestamptz - interval '7 days' AS previous,
+        (array_agg(location ORDER BY starts_at DESC))[1] AS last
+      FROM history GROUP BY member_id
     )
-    SELECT member_id AS id,coalesce(total,0)+coalesce(guide,0) AS total,coalesce(previous,false) AS previous
-    FROM scheduled FULL JOIN imported_service_totals USING(member_id)`,[cutoff])
-  const assignments = allocate(tours,history,targets)
-  if (!added) {
-    // Only replace next week's provisional assignments, never attendance records.
-    const ids = [...targets]
-    if ((await db.query(`SELECT 1 FROM registrations WHERE activity_id=ANY($1)
-      AND status='registered' AND (attendance<>'pending' OR result<>'') LIMIT 1`,[ids])).rowCount) {
-      throw new HttpError(409,'已有导览出勤或备注，请单独调整班次')
-    }
-    await db.query("DELETE FROM registrations WHERE activity_id=ANY($1) AND status='registered'",[ids])
+    SELECT m.id,q.hall,q.qualified_at AS qualified,coalesce(s.previous,false) AS previous,
+      coalesce(s.total,0)+coalesce(t.guide,0) AS total,s.last,
+      coalesce(i.times,0)+(SELECT count(*)::int FROM history h WHERE h.member_id=m.id AND h.location=q.hall) AS visits
+    FROM members m JOIN guide_qualifications q ON q.member_id=m.id
+    LEFT JOIN summary s ON s.member_id=m.id
+    LEFT JOIN imported_service_totals t ON t.member_id=m.id
+    LEFT JOIN imported_service i ON i.member_id=m.id AND i.location=q.hall
+    WHERE m.enabled`,[cutoff])
+  const members = new Map<string,Candidate[]>()
+  for (const row of rows) {
+    if (!members.has(row.id)) members.set(row.id,[])
+    members.get(row.id)!.push(row)
   }
-  await db.query(`INSERT INTO registrations(activity_id,member_id)
-    SELECT activity,member FROM jsonb_to_recordset($1) AS picks(activity bigint,member bigint)
-    ON CONFLICT (activity_id,member_id) DO UPDATE SET status='registered',registered_at=now()`,
-    [JSON.stringify(assignments)])
+
+  let best: Plan | undefined
+  for (const extra of ['一展厅','四展厅']) {
+    const halls = ['一展厅','一展厅','二展厅','四展厅','四展厅',extra]
+    for (const hall of closed.values()) {
+      const index = halls.indexOf(hall)
+      if (index>=0) halls.splice(index,1)
+    }
+    if (halls.length+closed.size!==starts.length) continue
+    const seats = starts.map(start=>{
+      const fixed = closed.get(Date.parse(start))
+      return {start,hall:fixed ?? halls.splice(randomInt(halls.length),1)[0],closed:!!fixed}
+    })
+    const plan = allocate(seats,members)
+    if (better(plan,best)) best = plan
+  }
+  if (!best) throw new HttpError(409,'已关闭的班次与展厅配额冲突，请先重新开放')
+  return best.seats
 }

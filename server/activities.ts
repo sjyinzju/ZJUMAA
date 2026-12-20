@@ -13,6 +13,9 @@ const monday = z.iso.date().refine(date => new Date(date).getUTCDay() === 1, '�
 const weekQuery = z.object({ week:monday.optional() })
 const midnight = (day: string) => `${day}T00:00:00+08:00`
 const jobs = "type IN ('guide','duty')"
+// Vacation schedules include Tuesday through Thursday, even when a shift is closed.
+const vacationWeek = `EXISTS(SELECT 1 FROM activities early WHERE early.signup_until=a.signup_until
+  AND early.published AND early.type='duty' AND early.starts_at<a.signup_until + interval '4 days')`
 
 export async function activityHistory(memberId: string | null): Promise<ServiceHistory> {
   if (!memberId) return { history:[], imported:null }
@@ -39,6 +42,8 @@ async function schedule(week = nextMonday(), memberId?: string, admin = false): 
       (extract(hour FROM a.starts_at AT TIME ZONE 'Asia/Shanghai') >= 12)::int AS period,
       a.location,a.closed,coalesce(array_agg(m.name ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL),'{}') AS names,
       CASE WHEN $3 THEN array_agg(m.uid ORDER BY m.uid) FILTER (WHERE m.id IS NOT NULL) END AS uids,
+      (a.type='duty' OR EXISTS(SELECT 1 FROM guide_qualifications q
+        WHERE q.member_id=$2 AND q.hall=a.location AND q.qualified_at<=a.starts_at)) AS eligible,
       coalesce(bool_or(r.member_id=$2),false) AS mine
     FROM activities a
     LEFT JOIN registrations r ON r.activity_id=a.id AND r.status='registered'
@@ -51,35 +56,57 @@ async function schedule(week = nextMonday(), memberId?: string, admin = false): 
 
 async function publish(week: string, season: Season, creator: string, redraw: boolean) {
   if (week !== nextMonday()) throw new HttpError(409,'已跨周，请刷新后发布下周班次')
-  const slots = scheduleDays(week,season).flatMap(({ date }) =>
-    periods.flatMap(({ name, start, end }) => posts.map(location => {
-      const duty = location === '坐班'
-      return { type:duty ? 'duty' : 'guide', location, title:duty ? `${name}坐班` : `${location}导览`,
-        start_time:`${date}T${start}+08:00`, end_time:duty ? null : `${date}T${end}+08:00` }
-    })))
-  await transaction(async db => {
-    const cutoff = midnight(week)
-    // Serialize publications and lock the same slots that administrators edit.
+  const cutoff = midnight(week)
+  const friday = midnight(addDays(week,4))
+  const sessions = scheduleDays(week,season).flatMap(({date})=>periods.map(({name,start,end})=>({
+    name, start_time:`${date}T${start}+08:00`, end_time:`${date}T${end}+08:00`,
+  })))
+  await transaction(async db=>{
     await db.query('SELECT pg_advisory_xact_lock(90512)')
-    await db.query(`SELECT id FROM activities WHERE signup_until=$1 AND type='guide' ORDER BY id FOR UPDATE`,[cutoff])
-    if (redraw) return drawGuides(db,cutoff)
-    if (season === 'term') {
-      // Lock before checking the roster so a concurrent signup cannot be hidden.
-      const { rows:early } = await db.query<{ id:string }>(`SELECT id FROM activities
-        WHERE signup_until=$1 AND starts_at<$2 AND published AND ${jobs} ORDER BY id FOR UPDATE`,[cutoff,midnight(addDays(week,4))])
-      const ids = early.map(row => row.id)
-      if (ids.length && (await db.query(`SELECT 1 FROM registrations
-        WHERE activity_id=ANY($1) AND status='registered' LIMIT 1`,[ids])).rowCount) {
-        throw new HttpError(409,'周二至周四已有排班，请先调整这些班次的名单')
-      }
-      if (ids.length) await db.query('UPDATE activities SET published=false WHERE id=ANY($1)',[ids])
+    const {rows:existing} = await db.query(`SELECT id,type,location,starts_at,closed FROM activities
+      WHERE signup_until=$1 AND published AND ${jobs} ORDER BY id FOR UPDATE`,[cutoff])
+    const vacation = existing.some(a=>a.starts_at.getTime()<Date.parse(friday))
+    if (redraw && (season!=='term' || vacation || !existing.length)) throw new HttpError(409,'仅已发布的学期周可重新抽签')
+    if (!redraw && existing.length && vacation===(season==='vacation')) return
+
+    const replaced = existing.filter(a=>a.type==='guide' || (season==='term' && a.starts_at.getTime()<Date.parse(friday)))
+    if (replaced.length) {
+      const ids = replaced.map(a=>a.id)
+      const protectedRows = await db.query(`SELECT 1 FROM registrations r JOIN activities a ON a.id=r.activity_id
+        WHERE a.id=ANY($1) AND r.status='registered' AND (a.type='duty' OR r.attendance<>'pending' OR r.result<>'') LIMIT 1`,[ids])
+      if (protectedRows.rowCount) throw new HttpError(409,'拟撤下的班次已有坐班报名或出勤记录，请先调整名单')
+      await db.query("DELETE FROM registrations WHERE activity_id=ANY($1) AND status='registered'",[ids])
+      await db.query('UPDATE activities SET published=false WHERE id=ANY($1)',[ids])
     }
-    const {rows} = await db.query<{id:string;type:string}>(`INSERT INTO activities (type,title,location,starts_at,ends_at,signup_until,published,created_by)
-      SELECT type,title,location,start_time,end_time,$2,true,$3
-      FROM jsonb_to_recordset($1) AS s(type text,title text,location text,start_time timestamptz,end_time timestamptz)
-      ON CONFLICT (signup_until,starts_at,type,location) WHERE ${jobs}
-      DO UPDATE SET published=true WHERE NOT activities.published RETURNING id,type`,[JSON.stringify(slots),cutoff,creator])
-    await drawGuides(db,cutoff,rows.filter(row=>row.type==='guide').map(row=>row.id))
+
+    const closed = new Map<number,string>()
+    if (redraw) for (const a of replaced) {
+      if (a.closed) closed.set(a.starts_at.getTime(),a.location)
+    }
+    const draw = season==='term' ? await drawGuides(db,cutoff,sessions.map(s=>s.start_time),closed) : []
+    const slots = sessions.flatMap(({name,start_time,end_time},index)=>{
+      const selected = draw[index]
+      return (selected ? [selected.hall,'坐班'] : posts).map(location=>{
+        const duty = location==='坐班'
+        return {type:duty?'duty':'guide',location,title:duty?`${name}坐班`:`${location}导览`,
+          start_time,end_time:duty?null:end_time,member:duty?null:selected?.member,closed:!duty && !!selected?.closed}
+      })
+    })
+    await db.query(`WITH slots AS (
+        SELECT * FROM jsonb_to_recordset($1) AS s(type text,title text,location text,
+          start_time timestamptz,end_time timestamptz,member bigint,closed boolean)
+      ), published AS (
+        INSERT INTO activities (type,title,location,starts_at,ends_at,signup_until,published,created_by,closed)
+        SELECT type,title,location,start_time,end_time,$2,true,$3,closed FROM slots
+        ON CONFLICT (signup_until,starts_at,type,location) WHERE ${jobs}
+        DO UPDATE SET published=true,closed=excluded.closed WHERE NOT activities.published
+        RETURNING id,starts_at,location
+      )
+      INSERT INTO registrations(activity_id,member_id)
+      SELECT p.id,s.member FROM published p JOIN slots s ON p.starts_at=s.start_time AND p.location=s.location
+      WHERE s.member IS NOT NULL
+      ON CONFLICT (activity_id,member_id) DO UPDATE SET status='registered',registered_at=now()`,
+      [JSON.stringify(slots),cutoff,creator])
   })
 }
 
@@ -89,8 +116,8 @@ async function exportSchedule(sheet: Schedule) {
     type:String, value, fontWeight:'bold', backgroundColor:'#214C41', textColor:'#FFFFFF', align:'center', height:28,
   }))]
   for (const { date, weekday, period, time, cells } of scheduleRows(sheet)) {
-    const names = cells.map(cell => cell && !cell.closed ?
-      cell.names.join('、') || (cell.location === '坐班' ? '' : '待安排') : '未开放')
+    const names = cells.map(cell => !cell ? '—' : cell.closed ? '未开放' :
+      cell.names.join('、') || (cell.location === '坐班' || sheet.season==='vacation' ? '' : '待安排'))
     data.push([date,weekday,period,time,...names].map(value => ({
       type:String, value, align:'center', alignVertical:'center', wrap:true, borderColor:'#CEDBD3', borderStyle:'thin',
       backgroundColor:period === '上午' ? '#F0F5EF' : '#FFFFFF',
@@ -107,12 +134,12 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
   const { status } = input
   const edit = 'attendance' in input ? input : undefined
   return transaction(async db => {
-    const { rows:[slot] } = await db.query(`SELECT type,location,starts_at,signup_until > now() AS open
-      FROM activities WHERE id=$1 AND published AND NOT closed AND ${jobs} FOR UPDATE`,[activity])
+    const { rows:[slot] } = await db.query(`SELECT type,location,starts_at,signup_until,signup_until > now() AS open,
+      ${vacationWeek} AS vacation FROM activities a WHERE id=$1 AND published AND NOT closed AND ${jobs} FOR UPDATE`,[activity])
     if (!slot) throw new HttpError(409,'该班次未开放')
-    if (!edit && slot.type === 'guide') throw new HttpError(403,'导览由抽签安排，调班请私信管理员')
+    if (!edit && slot.type === 'guide' && !slot.vacation) throw new HttpError(403,'学期导览由抽签安排，调班请私信管理员')
     if (!edit && !slot.open) throw new HttpError(409,'本周报名已截止')
-    // One member can take both roles, but only one hall per tour.
+    // Serialize cross-slot checks for the same member. Duty never consumes a guide slot.
     const { rows:[member] } = await db.query('SELECT id,enabled FROM members WHERE uid=$1 FOR UPDATE',[uid])
     if (!member || (!member.enabled && status === 'registered')) throw new HttpError(409,'该成员已停用')
     if (edit && (status === 'cancelled' || edit.replaceUid)) {
@@ -136,9 +163,10 @@ async function register(activity: string, uid: string, input: z.infer<typeof sig
         [member.id,slot.location,slot.starts_at,!!edit,activity])
       if (!eligibility.rowCount) throw new HttpError(409,`请先通过${hallLabel(slot.location)}考核`)
       const other = await db.query(`SELECT a.location FROM registrations r JOIN activities a ON a.id=r.activity_id
-        WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.starts_at=$2 AND a.id<>$3`,
-        [member.id,slot.starts_at,activity])
-      if (other.rowCount) throw new HttpError(409,`同一时段已安排${hallLabel(other.rows[0].location)}，请先调整原导览`)
+        WHERE r.member_id=$1 AND r.status='registered' AND a.type='guide' AND a.signup_until=$2 AND a.id<>$3
+          AND a.published AND NOT a.closed AND (NOT $4 OR a.starts_at=$5)`,
+        [member.id,slot.signup_until,activity,slot.vacation,slot.starts_at])
+      if (other.rowCount) throw new HttpError(409,`${slot.vacation?'同一时段':'本周末'}已安排${hallLabel(other.rows[0].location)}导览`)
     }
     if (edit) {
       await db.query(`INSERT INTO registrations (activity_id,member_id,status,attendance,result) VALUES ($1,$2,$3,$4,$5)
@@ -199,8 +227,11 @@ export function activityRoutes(app: FastifyInstance) {
     const { rows } = await pool.query<Registration>(`SELECT m.uid,m.name,m.department,m.cohort,m.enabled,r.status,r.attendance,r.result
       FROM activities a CROSS JOIN members m
       LEFT JOIN registrations r ON r.member_id=m.id AND r.activity_id=a.id
-      WHERE a.id=$1 AND (r.status='registered' OR (m.enabled AND (a.type='duty' OR EXISTS (
-        SELECT 1 FROM guide_qualifications q WHERE q.member_id=m.id AND q.hall=a.location AND q.qualified_at<=a.starts_at))))
+      WHERE a.id=$1 AND (r.status='registered' OR (m.enabled AND (a.type='duty' OR (EXISTS (
+        SELECT 1 FROM guide_qualifications q WHERE q.member_id=m.id AND q.hall=a.location AND q.qualified_at<=a.starts_at)
+        AND NOT EXISTS (SELECT 1 FROM activities b JOIN registrations other ON other.activity_id=b.id
+          WHERE b.type='guide' AND b.published AND NOT b.closed AND b.signup_until=a.signup_until
+            AND other.member_id=m.id AND other.status='registered' AND (NOT ${vacationWeek} OR b.starts_at=a.starts_at))))))
       ORDER BY m.uid`,[activity])
     return rows
   })

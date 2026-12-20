@@ -193,13 +193,19 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       render()
     })
     const published = sheet.shifts.length > 0
-    const redraw = published && season === sheet.season
+    const term = season === 'term'
+    const redraw = published && term && sheet.season === season
+    if (published && !term && season === sheet.season) {
+      actions.append(select)
+      return actions
+    }
     const hasGuides = sheet.shifts.some(shift=>shift.location !== '坐班' && shift.names.length)
-    const label = redraw ? (hasGuides ? '重新抽签' : '导览抽签') : published ? '更新排班并抽签' : '发布下周并抽签'
+    const label = !term ? (published ? '改为自由报名' : '发布下周自由报名') :
+      redraw ? (hasGuides ? '重新抽签' : '导览抽签') : published ? '更新排班并抽签' : '发布下周并抽签'
     const publish = button(label,() => {
-      if (redraw && hasGuides) {
-        confirmAction('重新抽取下周导览？','确认重新抽签',run,
-          '开放班次的导览名单将重新分配，包括手动调整的人选。坐班名单不变。')
+      if (hasGuides) {
+        confirmAction(redraw ? '重新抽取下周导览？' : '切换下周排班模式？',redraw ? '确认重新抽签' : '确认切换',run,
+          term ? '下周导览名单将替换为 6 场抽签结果，坐班名单不变。' : '下周导览名单将清空，各展厅开放自由报名。坐班名单不变。')
       } else void run()
     },'work-button work-primary')
     async function run() {
@@ -210,6 +216,7 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
         if (revision !== request) return
         sheet = updated
         render()
+        if (!term) return message(feedback,'下周导览和坐班已开放自由报名')
         const tours = sheet.shifts.filter(shift=>shift.location !== '坐班' && !shift.closed)
         const missing = tours.filter(shift=>!shift.names.length)
         const halls = [...new Set(missing.map(shift=>shift.location))].join('、')
@@ -239,14 +246,16 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
     return download
   }
 
-  function cell(shift: Shift | undefined, title: string, open: boolean, preview: boolean) {
+  function cell(shift: Shift | undefined, title: string, open: boolean, preview: boolean, guiding: boolean) {
     if (preview || !shift) return el('span','work-shift-empty','—')
     if (manage) return shiftControls(shift,title,load,feedback)
     const active = !shift.closed
     const guide = shift.location !== '坐班'
-    const label = !active ? '未开放' :
-      guide ? (shift.mine ? '我的导览' : shift.names.length ? '' : '待安排') :
-      open ? (shift.mine ? '取消报名' : '＋ 报名') : shift.mine ? '已报名' : ''
+    const fixed = guide && sheet.season === 'term'
+    const blocked = guide && !shift.mine && (shift.names.length > 0 || guiding || !shift.eligible)
+    const label = !active ? '未开放' : fixed ? (shift.mine ? '我的导览' : shift.names.length ? '' : '待安排') :
+      !open ? (shift.mine ? '已报名' : '') : shift.mine ? '取消报名' :
+      blocked ? (shift.names.length ? '已满' : guiding ? '已报其他厅' : '需通过考核') : '＋ 报名'
     const target = button('',async () => {
       const path = `activities/${shift.id}`
       const signup = async () => {
@@ -261,7 +270,7 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
       } catch (error) { if (!signal.aborted) message(feedback,problem(error),true) }
       finally { target.disabled = false }
     },'work-shift')
-    target.disabled = guide || !active || !open
+    target.disabled = fixed || blocked || !active || !open
     if (shift.mine) target.classList.add('is-mine')
     if (shift.names.length) {
       const names = el('span','work-shift-names')
@@ -298,25 +307,29 @@ export async function activitySheet(ctx: WorkbenchContext, frame: HTMLElement, m
     const end = first.slice(0,4) === last.slice(0,4) ? shortDate(last) : last.replaceAll('-','/')
     const range = `${first.slice(0,4)} · ${shortDate(first)} – ${end}`
     const rows = scheduleRows({...sheet,season})
-    heading.append(el('h2','',range),el('span','work-tag',preview ? `预览 · ${rows.length * posts.length} 个班次` : seasons[season]))
+    heading.append(el('h2','',range),el('span','work-tag',preview ? `预览 · ${rows.length} 个时段` : seasons[season]))
     details.replaceChildren(heading)
     if (!shifts.length && !preview) {
       board.replaceChildren(el('p','work-empty','该周尚未发布排班'))
       return
     }
-    const note = next ? `坐班报名 ${shortDate(addDays(week,-1))} 周日 24:00 截止` : '坐班报名已截止'
+    const term = season==='term'
+    const note = (term ? '坐班报名' : '报名') + (next ? ` ${shortDate(addDays(week,-1))} 周日 24:00 截止` : '已截止')
     const mine = shifts.filter(shift => shift.mine)
     const tours = mine.filter(shift => shift.location !== '坐班').length
-    details.append(el('span','work-meta',manage ? `导览每厅每场抽取 1 人 · ${note}` :
-      `我的导览 ${tours} 场 · 坐班 ${mine.length-tours} 次 · 导览抽签安排，调班请私信管理员 · ${note}`))
+    const rule = term ? (manage ? '6 场不重复 · 二厅 1 场，一厅和四厅各 2–3 场' : '导览抽签安排，调班请私信管理员') :
+      '导览自由报名，每厅每场 1 人'
+    const personal = manage ? '' : `我的导览 ${tours} 场 · 坐班 ${mine.length-tours} 次 · `
+    details.append(el('span','work-meta',`${personal}${rule} · ${note}`))
     const contents = rows.map(({date,weekday,period,time,cells}) => {
       const day = el('div','work-shift-date',weekday)
       day.append(el('small','',shortDate(date)))
       const half = el('div','work-shift-time',period)
       half.append(el('small','',time))
+      const guiding = cells.some(item=>item?.mine && item.location!=='坐班')
       return [day,half,...cells.map((shift,i) => {
         const role = posts[i] === '坐班' ? `${period}坐班` : `${hallLabel(posts[i])} · ${time}`
-        return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview)
+        return cell(shift,`${shortDate(date)} ${weekday} · ${role}`,next,preview,guiding)
       })]
     })
     const headers = posts.map(location=>{

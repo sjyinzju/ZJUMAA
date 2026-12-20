@@ -44,6 +44,7 @@ export interface Shift {
   names: string[]
   uids: string[] | null
   mine: boolean
+  eligible: boolean
 }
 
 export interface Schedule {
